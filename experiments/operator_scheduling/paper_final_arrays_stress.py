@@ -25,15 +25,20 @@ SEEDS = (20261125, 20261126, 20261127)
 
 def case(name, single, joint, archive, deployed, output):
     key = "vericert24_" + name
-    folder = output / name
-    folder.mkdir()
     rtl, choice = final_rtl(single, joint, key, "agent", deployed["cases"][key])
     auth = archive["cases"][key]["agent"]
-    if hash_file(rtl) != auth["rtl_sha256"]:
-        raise ValueError(f"Actual proposed RTL differs from the audited official RTL for {name}")
     if auth["rtl_sha256"] != archive["cases"][key]["manual"]["rtl_sha256"]:
         raise ValueError("Manual and agent deploy different RTL")
-    first, operands = CASES[name]
+    return check_rtl(name, single, rtl, choice, archive["cases"][key]["checksum"], auth, output)
+
+
+def check_rtl(name, single, rtl, choice, checksum, auth, output, injection_site=None):
+    key = "vericert24_" + name
+    if hash_file(rtl) != auth["rtl_sha256"]:
+        raise ValueError(f"Output-array evidence belongs to a different RTL for {name}")
+    folder = output / name
+    folder.mkdir()
+    first, operands = injection_site if injection_site is not None else CASES[name]
     schedule = read(rtl.parents[1] / "scheduling/schedule.json")
     state, = [block["first_state"] for block in schedule["blocks"] if block["name"] == first]
     ram = {n:int(last)+1 for n,last in re.findall(r"reg \[31:0\] (\w+)_storage \[0:(\d+)\];", rtl.read_text())}
@@ -94,7 +99,7 @@ endmodule
     original = subprocess.check_output(["vvp", str(folder/"sim"), "+official"], cwd=official, text=True)
     expected_trace = (official / "fsm.bin").read_bytes()
     if (len(expected_trace) != auth["cycles"] or
-            f'cycles={auth["cycles"]} checksum={archive["cases"][key]["checksum"]}' not in original or
+            f'cycles={auth["cycles"]} checksum={checksum}' not in original or
             digest((official/"rtl_output.hex").read_text().splitlines()) != auth["arrays"][result_name]["native_sha256"]):
         raise ValueError("Unperturbed RTL replay disagrees with the official array result")
     result = {"rtl_sha256": hash_file(rtl), "choice": choice, "state": state, "first_kernel_block": first,

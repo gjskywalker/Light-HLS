@@ -67,3 +67,5 @@ python3 experiments/operator_scheduling/flow_pilot.py \
 ## Bambu 调度机制对照
 
 [Bambu 与 Light-HLS 的 27 项对照实验](bambu_attribution_20261125.md)记录了论文版 Bambu 的调度源码、432 组 RTL 仿真、运算链与前端的独立消融，以及 Jacobi-1D 在两套工具中的端口实验。
+
+[固定资源预算的 Light-HLS 同拍运算链实验](chain_search_20261128.md)记录了两轮 Codex 候选、19 项预留测试、单因素消融和布线后对照。

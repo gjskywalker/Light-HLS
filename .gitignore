@@ -4,6 +4,9 @@
 /.codex/
 /.vscode/
 
+# Local paper drafts and Overleaf project
+/paper/
+
 # Reproducible builds and generated RTL/experiment outputs
 build/
 build_*/

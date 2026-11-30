@@ -466,16 +466,51 @@ double backedgeExpressionDelay(const HLSBackendContext &context,
                                const Instruction &instruction,
                                std::map<const Instruction *, double> &cache);
 
-void selectCombinationalValues(HLSBackendContext &context, const LoopInfo &loops)
+struct ChainPolicy
+{
+    unsigned periodPercent = 70;
+    bool cutOnlyOverflowing = false;
+    unsigned maxFanout = 0;
+};
+
+Expected<ChainPolicy> readChainPolicy(StringRef input)
+{
+    auto parsed = json::parse(input);
+    if (!parsed)
+        return parsed.takeError();
+    const auto *fields = parsed->getAsArray();
+    if (fields && fields->size() == 3)
+    {
+        auto percent = (*fields)[0].getAsInteger();
+        auto selective = (*fields)[1].getAsBoolean();
+        auto fanout = (*fields)[2].getAsInteger();
+        if (percent && *percent >= 55 && *percent <= 95 && selective &&
+            fanout && *fanout >= 0 && *fanout <= 8)
+            return ChainPolicy{static_cast<unsigned>(*percent), *selective,
+                               static_cast<unsigned>(*fanout)};
+    }
+    return createStringError(inconvertibleErrorCode(),
+        "expected [period percent 55..95, selective cuts boolean, fanout limit 0..8]");
+}
+
+void selectCombinationalValues(HLSBackendContext &context, const LoopInfo &loops,
+                               const ChainPolicy &policy)
 {
     context.combinationalValues.clear();
     context.ordinaryFeedbackValues.clear();
     context.ordinaryLiveOutExpressionRoots.clear();
     std::vector<std::pair<const Instruction *, std::set<const PHINode *>>> exitExpressions;
-    const double budget = context.configuration.clockPeriodNs * 0.7;
+    const double defaultBudget = context.configuration.clockPeriodNs * 0.7;
+    const double policyBudget = context.configuration.clockPeriodNs * (policy.periodPercent / 100.0);
     std::map<const Instruction *, double> pathDelay;
     for (BasicBlock &block : *context.top)
     {
+        const bool pipelined = std::any_of(context.pipelineRegions.begin(), context.pipelineRegions.end(),
+            [&](const LoopPipelineInfo &region) {
+                return region.header == &block || std::find(region.blocks.begin(), region.blocks.end(),
+                                                           &block) != region.blocks.end();
+            });
+        const double budget = pipelined ? defaultBudget : policyBudget;
         for (Instruction &instruction : block)
         {
             const bool wiring = isa<CastInst>(instruction) ||
@@ -504,13 +539,19 @@ void selectCombinationalValues(HLSBackendContext &context, const LoopInfo &loops
                     inputDelay = std::max(inputDelay, pathDelay[producer]);
             if (inputDelay + delay > budget)
             {
+                inputDelay = 0;
                 for (const Use &operand : instruction.operands())
                     if (const auto *producer = dyn_cast<Instruction>(operand.get()))
                     {
+                        if (!pipelined && policy.cutOnlyOverflowing &&
+                            pathDelay[producer] + delay <= budget)
+                        {
+                            inputDelay = std::max(inputDelay, pathDelay[producer]);
+                            continue;
+                        }
                         context.combinationalValues.erase(producer);
                         pathDelay[producer] = 0;
                     }
-                inputDelay = 0;
             }
             const bool localUsers = std::all_of(
                 instruction.user_begin(), instruction.user_end(),
@@ -521,7 +562,9 @@ void selectCombinationalValues(HLSBackendContext &context, const LoopInfo &loops
                          !isa<PHINode>(consumer)));
                 });
             const auto latency = context.latencyModel.find(&instruction);
-            if (known && (localUsers || exitExpression) && inputDelay + delay <= budget &&
+            const bool cutFanout = !pipelined && policy.maxFanout && arithmetic &&
+                                   instruction.getNumUses() > policy.maxFanout;
+            if (!cutFanout && known && (localUsers || exitExpression) && inputDelay + delay <= budget &&
                 (wiring || (latency != context.latencyModel.end() &&
                             latency->second == 0)))
             {
@@ -550,7 +593,8 @@ void selectCombinationalValues(HLSBackendContext &context, const LoopInfo &loops
             pending.pop_back();
             if (!visited.insert(value).second)
                 continue;
-            withinBudget &= backedgeExpressionDelay(context, *value, cache) <= budget;
+            // Exit expressions are admitted only for ordinary, non-pipelined loops.
+            withinBudget &= backedgeExpressionDelay(context, *value, cache) <= policyBudget;
             if (context.combinationalValues.count(value))
                 for (const User *user : value->users())
                     if (const auto *consumer = dyn_cast<Instruction>(user))
@@ -1257,7 +1301,18 @@ bool HI_OperationScheduling::runOnModule(Module &module)
     context->ordinaryEntrySuccessor = nullptr;
     discoverHardwareConstants(*context);
     LoopInfo &loops = getAnalysis<LoopInfoWrapperPass>(*context->top).getLoopInfo();
-    selectCombinationalValues(*context, loops);
+    ChainPolicy chainPolicy;
+    if (const char *text = std::getenv("HI_EXPERIMENT_CHAIN_POLICY"))
+    {
+        auto parsed = readChainPolicy(text);
+        if (!parsed)
+        {
+            context->addError("EXPERIMENT_CHAIN_POLICY", toString(parsed.takeError()));
+            return false;
+        }
+        chainPolicy = *parsed;
+    }
+    selectCombinationalValues(*context, loops, chainPolicy);
 
     const char *graphPath = std::getenv("HI_EXPERIMENT_SCHEDULE_GRAPH");
     const char *schedulePath = std::getenv("HI_EXPERIMENT_SCHEDULE_REPLAY");
