@@ -20,6 +20,7 @@
 #include <map>
 #include <set>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -493,15 +494,139 @@ Expected<ChainPolicy> readChainPolicy(StringRef input)
         "expected [period percent 55..95, selective cuts boolean, fanout limit 0..8]");
 }
 
-void selectCombinationalValues(HLSBackendContext &context, const LoopInfo &loops,
-                               const ChainPolicy &policy)
+// Ordinary-block IDs follow the original IR traversal. LLVM pointers and names
+// never cross the policy boundary.
+struct ChainNode
 {
+    Instruction *op;
+    unsigned block, depth;
+    double delay;
+    bool wiring, arithmetic, known, zeroLatency, local, exit, admissible;
+    const PHINode *feedback;
+    std::set<const PHINode *> roots;
+    std::vector<unsigned> operands, users;
+};
+
+constexpr double maxChainDelay = 9.5;
+
+std::string writeChainGraph(const char *path, const std::vector<ChainNode> &nodes, double period)
+{
+    json::Array graph;
+    std::vector<unsigned> remaining(nodes.size());
+    // Within one basic block, SSA definitions precede uses (PHIs are excluded).
+    for (size_t i = nodes.size(); i-- > 0;)
+        for (unsigned user : nodes[i].users)
+            remaining[i] = std::max(remaining[i], 1 + remaining[user]);
+    for (unsigned i = 0; i < nodes.size(); ++i)
+    {
+        const auto &n = nodes[i];
+        json::Array widths, operands, users;
+        for (const Use &operand : n.op->operands())
+            widths.push_back(scalarBitWidth(operand->getType()));
+        for (auto pred : n.operands)
+            operands.push_back(pred);
+        for (auto succ : n.users)
+            users.push_back(succ);
+        graph.push_back(json::Object{{"id", i}, {"block_index", n.block}, {"loop_depth", n.depth},
+            {"opcode", n.op->getOpcodeName()}, {"bit_width", getResultWidth(*n.op)},
+            {"operand_widths", std::move(widths)}, {"is_wiring", n.wiring}, {"is_arithmetic", n.arithmetic},
+            {"delay_ns", n.delay}, {"known_delay", n.known}, {"zero_latency", n.zeroLatency},
+            {"local_users", n.local}, {"exit_expression", n.exit}, {"has_feedback", n.feedback != nullptr},
+            {"num_uses", n.op->getNumUses()}, {"admissible", n.admissible}, {"operands", std::move(operands)},
+            {"users", std::move(users)}, {"remaining_ops_to_sink", remaining[i]}});
+    }
+    std::error_code ec;
+    raw_fd_ostream out(path, ec, sys::fs::OF_Text);
+    if (ec)
+        return ec.message();
+    out << json::Value(json::Object{{"clock_period_ns", period}, {"default_budget_ns", period * 0.7},
+        {"max_safe_budget_ns", maxChainDelay}, {"nodes", std::move(graph)}}) << '\n';
+    out.close();
+    if (out.has_error())
+    {
+        ec = out.error();
+        out.clear_error();
+    }
+    return ec ? ec.message() : "";
+}
+
+struct ChainDecisions
+{
+    std::set<unsigned> ids;
+    double exitBudget = 7.0;
+};
+
+Expected<ChainDecisions> readChainDecisions(const char *path, const std::vector<ChainNode> &nodes)
+{
+    auto buffer = MemoryBuffer::getFile(path);
+    if (!buffer)
+        return errorCodeToError(buffer.getError());
+    auto parsed = json::parse((*buffer)->getBuffer());
+    if (!parsed)
+        return parsed.takeError();
+    auto fail = [](const char *message) { return createStringError(inconvertibleErrorCode(), "%s", message); };
+    const auto *obj = parsed->getAsObject();
+    if (!obj || !obj->getArray("combinational_ids") ||
+        obj->size() != (obj->get("exit_budget_ns") ? 2u : 1u))
+        return fail("expected combinational_ids and optional exit_budget_ns");
+    ChainDecisions result;
+    if (obj->get("exit_budget_ns"))
+    {
+        auto budget = obj->getNumber("exit_budget_ns");
+        if (!budget || !std::isfinite(*budget) || *budget < 5.0 || *budget > maxChainDelay)
+            return fail("exit_budget_ns must be in [5.0, 9.5]");
+        result.exitBudget = *budget;
+    }
+    for (const auto &entry : *obj->getArray("combinational_ids"))
+    {
+        auto id = entry.getAsUINT64();
+        if (!id || *id >= nodes.size())
+            return fail("candidate ID outside ordinary-block graph");
+        if (!nodes[*id].admissible)
+            return fail("inadmissible candidate ID");
+        if (!result.ids.insert(*id).second)
+            return fail("duplicate candidate ID");
+    }
+    std::vector<double> arrival(nodes.size());
+    std::vector<unsigned> state(nodes.size());
+    std::function<Error(unsigned)> visit = [&](unsigned id) -> Error {
+        if (state[id] == 2)
+            return Error::success();
+        if (state[id] == 1)
+            return fail("cycle in selected chain");
+        state[id] = 1;
+        double input = 0;
+        for (unsigned pred : nodes[id].operands)
+            if (result.ids.count(pred))
+            {
+                if (auto error = visit(pred))
+                    return error;
+                input = std::max(input, arrival[pred]);
+            }
+        arrival[id] = input + nodes[id].delay;
+        if (arrival[id] > maxChainDelay)
+            return fail("selected path exceeds 9.5 ns");
+        state[id] = 2;
+        return Error::success();
+    };
+    for (unsigned id : result.ids)
+        if (auto error = visit(id))
+            return std::move(error);
+    return result;
+}
+
+template<bool programmable>
+void selectChains(HLSBackendContext &context, const LoopInfo &loops,
+                  const ChainPolicy &policy, const char *graphPath, const char *decisionsPath)
+{
+    std::conditional_t<programmable, std::vector<ChainNode>, std::nullptr_t> nodes{};
+    unsigned blockIndex = 0;
     context.combinationalValues.clear();
     context.ordinaryFeedbackValues.clear();
     context.ordinaryLiveOutExpressionRoots.clear();
     std::vector<std::pair<const Instruction *, std::set<const PHINode *>>> exitExpressions;
     const double defaultBudget = context.configuration.clockPeriodNs * 0.7;
-    const double policyBudget = context.configuration.clockPeriodNs * (policy.periodPercent / 100.0);
+    double policyBudget = context.configuration.clockPeriodNs * (policy.periodPercent / 100.0);
     std::map<const Instruction *, double> pathDelay;
     for (BasicBlock &block : *context.top)
     {
@@ -562,6 +687,15 @@ void selectCombinationalValues(HLSBackendContext &context, const LoopInfo &loops
                          !isa<PHINode>(consumer)));
                 });
             const auto latency = context.latencyModel.find(&instruction);
+            if constexpr (programmable)
+                if (!pipelined)
+                {
+                    const bool zero = latency != context.latencyModel.end() && latency->second == 0;
+                    nodes.push_back({&instruction, blockIndex, loops.getLoopDepth(&block), delay,
+                        wiring, arithmetic, known, zero, localUsers, exitExpression,
+                        known && (localUsers || exitExpression) && (wiring || zero),
+                        feedback, heldRoots, {}, {}});
+                }
             const bool cutFanout = !pipelined && policy.maxFanout && arithmetic &&
                                    instruction.getNumUses() > policy.maxFanout;
             if (!cutFanout && known && (localUsers || exitExpression) && inputDelay + delay <= budget &&
@@ -574,6 +708,59 @@ void selectCombinationalValues(HLSBackendContext &context, const LoopInfo &loops
                 pathDelay[&instruction] = inputDelay + delay;
                 if (exitExpression)
                     exitExpressions.emplace_back(&instruction, std::move(heldRoots));
+            }
+        }
+        if constexpr (programmable)
+            ++blockIndex;
+    }
+    if constexpr (programmable)
+    {
+        std::map<const Value *, unsigned> ids;
+        for (unsigned i = 0; i < nodes.size(); ++i)
+            ids.emplace(nodes[i].op, i);
+        for (unsigned i = 0; i < nodes.size(); ++i)
+            for (const Use &operand : nodes[i].op->operands())
+                if (auto it = ids.find(operand.get()); it != ids.end())
+                {
+                    nodes[i].operands.push_back(it->second);
+                    auto &src = nodes[it->second];
+                    if (src.block == nodes[i].block && (src.users.empty() || src.users.back() != i))
+                        src.users.push_back(i);
+                }
+        if (graphPath)
+        {
+            auto error = writeChainGraph(graphPath, nodes, context.configuration.clockPeriodNs);
+            if (!error.empty())
+            {
+                context.addError("EXPERIMENT_CHAIN_GRAPH", error);
+                return;
+            }
+        }
+        if (decisionsPath)
+        {
+            auto decision = readChainDecisions(decisionsPath, nodes);
+            if (!decision)
+            {
+                context.addError("EXPERIMENT_CHAIN_DECISIONS", toString(decision.takeError()));
+                return;
+            }
+            policyBudget = decision->exitBudget;
+            // Only ordinary blocks can own feedback PHIs or exit expressions.
+            exitExpressions.clear();
+            context.ordinaryFeedbackValues.clear();
+            for (unsigned i = 0; i < nodes.size(); ++i)
+            {
+                auto &n = nodes[i];
+                if (!decision->ids.count(i))
+                {
+                    context.combinationalValues.erase(n.op);
+                    continue;
+                }
+                context.combinationalValues.insert(n.op);
+                if (n.feedback)
+                    context.ordinaryFeedbackValues[n.op] = n.feedback;
+                if (n.exit)
+                    exitExpressions.emplace_back(n.op, std::move(n.roots));
             }
         }
     }
@@ -614,6 +801,17 @@ void selectCombinationalValues(HLSBackendContext &context, const LoopInfo &loops
             entry = context.ordinaryFeedbackValues.erase(entry);
         else
             ++entry;
+}
+
+void selectCombinationalValues(HLSBackendContext &context, const LoopInfo &loops,
+                               const ChainPolicy &policy)
+{
+    const char *graph = std::getenv("HI_EXPERIMENT_CHAIN_GRAPH");
+    const char *decisions = std::getenv("HI_EXPERIMENT_CHAIN_DECISIONS");
+    if (graph || decisions)
+        selectChains<true>(context, loops, policy, graph, decisions);
+    else
+        selectChains<false>(context, loops, policy, nullptr, nullptr);
 }
 
 double backedgeExpressionDelay(const HLSBackendContext &context,
@@ -1313,6 +1511,8 @@ bool HI_OperationScheduling::runOnModule(Module &module)
         chainPolicy = *parsed;
     }
     selectCombinationalValues(*context, loops, chainPolicy);
+    if (context->hasErrors())
+        return false;
 
     const char *graphPath = std::getenv("HI_EXPERIMENT_SCHEDULE_GRAPH");
     const char *schedulePath = std::getenv("HI_EXPERIMENT_SCHEDULE_REPLAY");
