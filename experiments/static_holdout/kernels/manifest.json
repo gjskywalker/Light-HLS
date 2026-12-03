@@ -1,0 +1,239 @@
+{
+  "source_revision": "3206ef128e2a4727e7a67d7d0be0d4821ea8083d",
+  "source_license": "Apache-2.0 WITH LLVM-exception",
+  "selection": "按固定顺序取前十个家族独立且八配置通过者；不比较加速比。",
+  "adaptation": "保留原始核心及数组尺寸，去除 Dynamatic 测试驱动和专属提示、展开整数别名、以内联后可辨识的 kernel_ 名称标注计算循环。顶层确定性初始化及完整输出校验。标量核以多次不同实参调用填满结果数组。",
+  "kernels": {
+    "binary_search": {
+      "family": "序列查找与匹配",
+      "upstream": "runs/dynamatic_setup_20261202/src/dynamatic/integration-test/binary_search/binary_search.c",
+      "file_sha256": {
+        "binary_search.c": "fca04f41b70651c1ca4e7658441c0a863ccad130dbdf7a44c490f78e23873b1a",
+        "binary_search.h": "198aef94cc320932cc370eecd4c1a459370dbb65ef05965ae53ccc4badc66a23"
+      },
+      "old_source_sha_match": false,
+      "old_name_matches": [],
+      "source_blob_in_old_history": false,
+      "old_source_symbol_hits": [],
+      "old_family_overlap": false,
+      "eligible_family": true,
+      "adapted_file": "binary_search.c",
+      "adapter_sha256": "d13976ce46a30cc66ff4ec63d99aa1e5e0cf49088ce849d8b4456b2880530592",
+      "output_shapes": {
+        "result": [
+          16
+        ]
+      },
+      "initialization": "for (int i=0; i<101; ++i) keys[i]=5+3*i;",
+      "invocation": "for (int i=0; i<16; ++i) result[i]=kernel_binary_search(8+3*i,keys);",
+      "adaptation_note": "原算法循环与输入数据类型保留。"
+    },
+    "threshold": {
+      "family": "逐像素变换",
+      "upstream": "runs/dynamatic_setup_20261202/src/dynamatic/integration-test/threshold/threshold.c",
+      "file_sha256": {
+        "threshold.c": "9f0f178d5dc97fd8b51d365d7269cbbd2750e044b6000fdc0c3f79d2746e6488",
+        "threshold.h": "9edb5e48bc728cbfff24efbc5002ce3d024ad32198d4e3ed31129535fbcf4c3d"
+      },
+      "old_source_sha_match": false,
+      "old_name_matches": [],
+      "source_blob_in_old_history": false,
+      "old_source_symbol_hits": [],
+      "old_family_overlap": false,
+      "eligible_family": true,
+      "adapted_file": "threshold.c",
+      "adapter_sha256": "2ae5cd2397ccf70c24c748049e03c030b143063a0deb8817189988e789e0f97d",
+      "output_shapes": {
+        "red": [
+          1000
+        ],
+        "green": [
+          1000
+        ],
+        "blue": [
+          1000
+        ]
+      },
+      "initialization": "for (int i=0; i<1000; ++i) {red[i]=1+(i&31); green[i]=2+(i&15); blue[i]=3+(i&7);}",
+      "invocation": "kernel_threshold(22,red,green,blue);",
+      "adaptation_note": "原算法循环与输入数据类型保留。"
+    },
+    "image_resize": {
+      "family": "逐像素变换",
+      "upstream": "runs/dynamatic_setup_20261202/src/dynamatic/integration-test/image_resize/image_resize.c",
+      "file_sha256": {
+        "image_resize.c": "29c29f0edad7f3fac8486e4c81e81fe6f3889b9a3670d799b41eab433672bf5f",
+        "image_resize.h": "cb427272c6381b87d93d38ede56232a07b4336996706d4431314dc184c8018c5"
+      },
+      "old_source_sha_match": false,
+      "old_name_matches": [],
+      "source_blob_in_old_history": false,
+      "old_source_symbol_hits": [],
+      "old_family_overlap": false,
+      "eligible_family": true,
+      "adapted_file": "image_resize.c",
+      "adapter_sha256": "069dabe32378357024e340849a804a3887294bc1ed87d881c39d8072dd2ee5be",
+      "output_shapes": {
+        "pixels": [
+          30,
+          30
+        ]
+      },
+      "initialization": "for (int i=0; i<30; ++i) for (int j=0; j<30; ++j) pixels[i][j]=1+((i*7+j*5)&63);",
+      "invocation": "kernel_image_resize(pixels,91);",
+      "adaptation_note": "原算法循环与输入数据类型保留。"
+    },
+    "iterative_sqrt": {
+      "family": "迭代整数运算",
+      "upstream": "runs/dynamatic_setup_20261202/src/dynamatic/integration-test/iterative_sqrt/iterative_sqrt.c",
+      "file_sha256": {
+        "iterative_sqrt.c": "2e21f1202c2529a102e7469f172935599470bf7f745a7874aed719d5fc075384",
+        "iterative_sqrt.h": "22be33417db731588aa62de04f635b80e81bec2c5333b19998d94d48cf24b6cf"
+      },
+      "old_source_sha_match": false,
+      "old_name_matches": [],
+      "source_blob_in_old_history": false,
+      "old_source_symbol_hits": [],
+      "old_family_overlap": false,
+      "eligible_family": true,
+      "adapted_file": "iterative_sqrt.c",
+      "adapter_sha256": "c42c800874bb92e774c555da841d19199b848050b711baf5b4a24ba9a301b774",
+      "output_shapes": {
+        "result": [
+          32
+        ]
+      },
+      "initialization": "",
+      "invocation": "for (int i=0; i<32; ++i) result[i]=kernel_iterative_sqrt(50+13*i);",
+      "adaptation_note": "原算法循环与输入数据类型保留。"
+    },
+    "video_filter": {
+      "family": "逐像素变换",
+      "upstream": "runs/dynamatic_setup_20261202/src/dynamatic/integration-test/video_filter/video_filter.c",
+      "file_sha256": {
+        "video_filter.c": "1b45b423bb628a1819d028a237dd6af307c03f46505f8058524633befdcec9d8",
+        "video_filter.h": "6a135f4bc2afddd6208374fe66eb4eb8769d1e7b720a5f0bbee4c969183b01d4"
+      },
+      "old_source_sha_match": false,
+      "old_name_matches": [],
+      "source_blob_in_old_history": false,
+      "old_source_symbol_hits": [],
+      "old_family_overlap": false,
+      "eligible_family": true,
+      "adapted_file": "video_filter.c",
+      "adapter_sha256": "b3ec30cfafb981299aca36c09d1503a893189b034028ca16260954de5664d2fa",
+      "output_shapes": {
+        "red": [
+          30,
+          30
+        ],
+        "green": [
+          30,
+          30
+        ],
+        "blue": [
+          30,
+          30
+        ]
+      },
+      "initialization": "for (int i=0; i<30; ++i) for (int j=0; j<30; ++j) {red[i][j]=8+i+j; green[i][j]=12+3*j; blue[i][j]=17+2*i;}",
+      "invocation": "kernel_video_filter(3,19,red,green,blue);",
+      "adaptation_note": "原算法循环与输入数据类型保留。"
+    },
+    "newton_raphson": {
+      "family": "混合求根迭代",
+      "upstream": "runs/dynamatic_setup_20261202/src/dynamatic/integration-test/newton_raphson/newton_raphson.c",
+      "file_sha256": {
+        "newton_raphson.c": "522604b00d2cc03a8b07d98a125642770a22abaf53230d12319612eca002ab98"
+      },
+      "old_source_sha_match": false,
+      "old_name_matches": [],
+      "source_blob_in_old_history": false,
+      "old_source_symbol_hits": [],
+      "old_family_overlap": false,
+      "eligible_family": true,
+      "adapted_file": "newton_raphson.c",
+      "adapter_sha256": "1b2ffbd0a0e10249357549b4ed471ad29d01df39ad821b8bf44582d0330a6d42",
+      "output_shapes": {
+        "result": [
+          24
+        ]
+      },
+      "initialization": "",
+      "invocation": "for (int i=0; i<24; ++i) result[i]=kernel_newton_raphson(22+i,3,94,3);",
+      "adaptation_note": "专用布尔谓词等价展开为整数，移除 DYN speculation 提示。"
+    },
+    "vector_rescale": {
+      "family": "逐元素缩放",
+      "upstream": "runs/dynamatic_setup_20261202/src/dynamatic/integration-test/vector_rescale/vector_rescale.c",
+      "file_sha256": {
+        "vector_rescale.c": "864caa551eacaf3afe35b2e16e89000e798d67d757fecc500078ff5755b1dcdb",
+        "vector_rescale.h": "7bedc51d36b875eecd2cabe0310c0cd764ed05775b534470f2afa7a776989476"
+      },
+      "old_source_sha_match": false,
+      "old_name_matches": [],
+      "source_blob_in_old_history": false,
+      "old_source_symbol_hits": [],
+      "old_family_overlap": false,
+      "eligible_family": true,
+      "adapted_file": "vector_rescale.c",
+      "adapter_sha256": "2aa999e1fe6c5cd29c18128f1818036a20b7b75b4101ea24144acd5f0be142fd",
+      "output_shapes": {
+        "arr": [
+          1000
+        ]
+      },
+      "initialization": "for (int i=0; i<1000; ++i) arr[i]=1+((i*9)&127);",
+      "invocation": "kernel_vector_rescale(arr,7);",
+      "adaptation_note": "原算法循环与输入数据类型保留。"
+    },
+    "iterative_division": {
+      "family": "迭代整数运算",
+      "upstream": "runs/dynamatic_setup_20261202/src/dynamatic/integration-test/iterative_division/iterative_division.c",
+      "file_sha256": {
+        "iterative_division.c": "eafc7d41441e8f145ce7d31116acdabb068a280ad6c078b88f50c173e34c10cb",
+        "iterative_division.h": "823c896031375fe4e908202e118c7b470c238358fa4a805d34cfacdae812323e"
+      },
+      "old_source_sha_match": false,
+      "old_name_matches": [],
+      "source_blob_in_old_history": false,
+      "old_source_symbol_hits": [],
+      "old_family_overlap": false,
+      "eligible_family": true,
+      "adapted_file": "iterative_division.c",
+      "adapter_sha256": "8e1228090c50290d799955cff08b6ae4a3f5b5318897d9d3ea1d79189bcd8610",
+      "output_shapes": {
+        "result": [
+          32
+        ]
+      },
+      "initialization": "",
+      "invocation": "for (int i=0; i<32; ++i) result[i]=kernel_iterative_division(127+9*i,3+(i&7));",
+      "adaptation_note": "原算法循环与输入数据类型保留。"
+    },
+    "factorial": {
+      "family": "迭代整数运算",
+      "upstream": "runs/dynamatic_setup_20261202/src/dynamatic/integration-test/factorial/factorial.c",
+      "file_sha256": {
+        "factorial.c": "2112e35b84271f9bc695ff7e6a269a8550c81f9b535d80f09ea6abcd63a20f73",
+        "factorial.h": "30ef2ab4e4d0795a93d096b9d48d0da8800425b8737dcfbe44a6249cb46b620a"
+      },
+      "old_source_sha_match": false,
+      "old_name_matches": [],
+      "source_blob_in_old_history": false,
+      "old_source_symbol_hits": [],
+      "old_family_overlap": false,
+      "eligible_family": true,
+      "adapted_file": "factorial.c",
+      "adapter_sha256": "f16a7a889a9b87d663012c3964c5ec91d3f70b490eadfd70f868f57688e62501",
+      "output_shapes": {
+        "result": [
+          32
+        ]
+      },
+      "initialization": "",
+      "invocation": "for (int i=0; i<32; ++i) result[i]=kernel_factorial(3+(i&7));",
+      "adaptation_note": "原算法循环与输入数据类型保留。"
+    }
+  }
+}
