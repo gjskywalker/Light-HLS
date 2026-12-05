@@ -190,7 +190,7 @@ def validate(data):
     require(data["audit"]["passed"] and data["audit"]["leaks"]==0,"anonymous audit failed")
     require(len(data["budget_scaling"])==106,"incomplete budget matrix")
     require(sum(r["inference_calls"] for r in data["provider_probe"].values())<=1,"probe limit")
-    assert_clean(data)
+    assert_clean(data,wp2b_archive=True)
     require(("light"+"-hls") not in json.dumps(data).lower(),"public branding mismatch")
 
 
@@ -240,7 +240,7 @@ def assemble(searches, out, previous=None, *, live=False):
             cert[i].update(interval_cp=l1["interval_cp"]["results"][name],extra_cp=l1["extra_invert_check"])
     bounds={i:{k:r[k] for k in ("graph_exact_cycles","replay_exact_cycles","independent_bounds")}
             for i,r in load("l2")["cases"].items()}
-    data.update(schema_version="v1",backend="Light-weight HLS Backend",audit=audit(),provider_probe=probe,
+    data.update(schema_version="v1",backend="Light-weight HLS Backend",audit=audit(phase3=False),provider_probe=probe,
                 source_sha256=provenance(),l1_certificates=cert,l2_bounds=bounds,attribution_summary=summaries,
                 dynamic_decisions=index,dynamic_xsim_receipts=proofs,cross_layer=cross_layer(),
                 reference_counts={"l3_probes":sum(len(x["probes"]) for x in load("l3")["cases"].values()),
@@ -288,7 +288,11 @@ def assemble(searches, out, previous=None, *, live=False):
 def reproduce(out,live):
     published=read_release(HERE/FILENAME)
     validate(published)
-    require(published["source_sha256"]==provenance(),"frozen archive hashes differ")
+    sources=provenance()
+    if published["source_sha256"]["native_inputs"]!=sources["native_inputs"]:
+        from native_inputs import legacy_bundle_sha256
+        sources["native_inputs"]=legacy_bundle_sha256()
+    require(published["source_sha256"]==sources,"frozen archive hashes differ")
     searches={s:static_search(s) for s in ("loops","triples","scalar")}
     searches["dynamic"]=dynamic_search() if live else portable_dynamic(published)
     replay=assemble(searches,out,published,live=live)

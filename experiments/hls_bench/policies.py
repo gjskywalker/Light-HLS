@@ -1,5 +1,7 @@
 """Sandbox dispatch and measured backends for submitted policies."""
 import ast
+import fcntl
+import shutil
 import hashlib
 import json
 import sys
@@ -10,7 +12,7 @@ import time
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from registry import ROOT, RUN, ENTRIES, assert_clean, cases, disk, graph, identifiers, load
+from registry import ROOT, RUN, PHASE3, ENTRIES, read, save, assert_clean, cases, disk, graph, identifiers, load
 from measurements import grid_point, loops, normalize
 sys.path.insert(0,str(ROOT/"experiments/policy_interfaces"))
 from policy_sandbox import infer, validate
@@ -70,8 +72,19 @@ def replay(ident, g, starts):
         actual=[suite.sha(path/"vectors"/(ident+s+".hex")) for s in ("","-independent")]
         if actual!=case["vector_sha256"]:
             raise RuntimeError("independent replay vectors differ")
-        row=suite.replay(ident,path/"candidate",path,starts,g)
-        return dict(row,compile_calls=1+int("compiler_crash" in row),
+        try:
+            row=suite.replay(ident,path/"candidate",path,starts,g,diagnostic_only=True)
+        except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
+            disk()
+            row=dict(status="backend_error",error=str(exc))
+        finally:
+            if RUN==PHASE3:
+                logdir=RUN/"backend_logs"/ident/decision_digest(starts)
+                for log in path.rglob("*.log"):
+                    target=logdir/log.relative_to(path)
+                    target.parent.mkdir(parents=True,exist_ok=True)
+                    shutil.copyfile(log,target)
+        return dict(row,compile_calls=len(list(path.rglob("compile.log"))),
                     sim_calls=len(list(path.rglob("rtl*.log"))))
 
 
@@ -110,7 +123,7 @@ def chain(ident,g,decision):
         dest=Path(tmp)
         source="def select_chaining(graph):\n    return "+repr(decision)
         result=static.evaluate(name,g,source,dest)
-        return dict(result, compile_calls=1+len(result.get("rejected_ir",[]))+len(result.get("pregraph_crashes",[])),
+        return dict(result, compile_calls=result.pop("measured_compile_calls",1+len(result.get("rejected_ir",[]))+len(result.get("pregraph_crashes",[]))),
                     sim_calls=result.get("simulation",{}).get("sim_calls",0))
 
 
@@ -136,7 +149,7 @@ def buffers(ident, decision):
     canonical=hashlib.sha256(json.dumps(decision,sort_keys=True,separators=(",",":")).encode()).hexdigest()
     known=release_decisions().get(ident,{}).get(canonical)
     if known:
-        return dict(known,cycles=known["raw"])
+        return dict(known,cycles=known["raw"],compile_calls=0,sim_calls=0)
     import dynamic
     try:
         return dynamic.evaluate(name,decision)
@@ -148,6 +161,53 @@ def buffers(ident, decision):
         raise
 
 
+def decision_digest(value):
+    return hashlib.sha256(json.dumps(value,sort_keys=True,separators=(",",":"),allow_nan=False).encode()).hexdigest()
+
+
+def measure(track, ident, g, decision):
+    if track=="L1":
+        return dag(g,decision)
+    if track=="L3":
+        return loops(ident,decision)
+    def run():
+        if track=="L2":
+            return replay(ident,g,decision)
+        if track=="L4-static":
+            return chain(ident,g,decision)
+        return buffers(ident,decision)
+    if RUN!=PHASE3:
+        return run()
+    key=decision_digest(decision)
+    path=RUN/"eval_cache"/track/ident/(key+".json")
+    path.parent.mkdir(parents=True,exist_ok=True)
+    with path.with_suffix(".lock").open("a") as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX)
+        hit=path.is_file()
+        if hit:
+            result=read(path)["receipt"]
+        else:
+            try:
+                result=run()
+            except ValueError as exc:
+                result={"status":"policy_rejected","error":str(exc)}
+            except (RuntimeError,OSError,subprocess.SubprocessError) as exc:
+                disk()
+                result={"status":"backend_error","error":str(exc)}
+            if result.get("status")=="backend_error":
+                result["infrastructure_failure"]=True
+            save(path,dict(track=track,anon_id=ident,decision_sha256=key,decision=decision,receipt=result))
+        compiled=result.get("compile_calls",0)
+        simulated=result.get("sim_calls",0)
+        # Published decisions can already have measured hardware certificates.
+        logical_compile=max(compiled,int(bool(result.get("rtl_sha256") or result.get("status")=="replay_rejected")))
+        logical_sim=max(simulated,(2 if track=="L2" else 1)*int(bool(result.get("rtl_sha256") and result.get("status")!="compiler_crash")))
+        return dict(result,decision_sha256=key,cache_hit=hit,
+                    logical_compile_calls=logical_compile,logical_sim_calls=logical_sim,
+                    new_compile_calls=0 if hit else compiled,new_sim_calls=0 if hit else simulated,
+                    compile_calls=0 if hit else compiled,sim_calls=0 if hit else simulated)
+
+
 def evaluate(track, split, source):
     disk()
     entry=ENTRIES[track]
@@ -155,8 +215,8 @@ def evaluate(track, split, source):
         entry="priority"
     try:
         check_policy(source,entry)
-    except (SyntaxError,ValueError):
-        return [normalize(track,i,{"status":"policy_rejected"}) for i in cases(track,split)]
+    except (SyntaxError,ValueError) as exc:
+        return [normalize(track,i,{"status":"policy_rejected","error":str(exc)}) for i in cases(track,split)]
     rows=[]
     for ident in cases(track,split):
         g=graph(track,ident)
@@ -168,22 +228,12 @@ def evaluate(track, split, source):
                 decision=list_schedule(g,lambda op:infer(source,entry,assert_clean(op)))
             else:
                 decision=infer(source,entry,g)
-        except (ValueError, TypeError, TimeoutError, subprocess.TimeoutExpired):
-            result={"status":"policy_rejected"}
+        except (ValueError, TypeError, TimeoutError, subprocess.TimeoutExpired) as exc:
+            result={"status":"policy_rejected","error":str(exc)}
         else:
-            if track=="L4-dynamic":
-                result=buffers(ident,decision)
-            else:
-                try:
-                    if track=="L1":
-                        result=dag(g,decision)
-                    elif track=="L2":
-                        result=replay(ident,g,decision)
-                    elif track=="L3":
-                        result=loops(ident,decision)
-                    else:
-                        result=chain(ident,g,decision)
-                except ValueError:
-                    result={"status":"policy_rejected"}
+            try:
+                result=measure(track,ident,g,decision)
+            except ValueError as exc:
+                result={"status":"policy_rejected","error":str(exc)}
         rows.append(normalize(track,ident,dict(result,wall_seconds=time.monotonic()-start)))
     return rows

@@ -18,7 +18,7 @@ def require(check, message):
         raise ValueError(message)
 
 
-def audit():
+def audit(phase3=True):
     result={"graphs":0,"feedback_payloads":0,"negative_controls":0,"round_trips":0,"null":{}}
     expected={"L1":[5,12,7],"L2":[8,16],"L3":[8,19,9],"L4-static":[8,19,9],"L4-dynamic":[11,11]}
     for track in TRACKS:
@@ -76,7 +76,8 @@ def audit():
                     result["feedback_payloads"]+=1
             result["null"][track][split]={"n":len(rows),"valid_count":summary["valid_count"],"statuses":[r["status"] for r in rows],
                                          "deployed_geomean_ratio":summary["deployed_geomean_ratio"]}
-    for name in {n for i,n in identifiers().items() if not i.startswith("l1_")} | {
+    negatives={n for i,n in identifiers().items() if phase3 or not i.startswith("l1_")}
+    for name in negatives | {
             "a /tmp/input","file:///private/test", "C:\\data\\graph","vericert24", "gemm", "adi", "fir"}:
         for payload in ({"safe":[{"diagnostic":name}]},{name:True}):
             try:
@@ -85,6 +86,35 @@ def audit():
                 result["negative_controls"]+=1
             else:
                 raise ValueError("canary escaped")
+    if not phase3:
+        return dict(result,passed=True,leaks=0)
+    for payload in ('def sample(x):\n    return (1+x[0])//2+x[1]/3',
+                    'def sample(x):\n    return [(a+b)/2 for a,b in x]'):
+        assert_clean(payload)
+    for payload in ('def sample(x):\n    return "/etc/private"',
+                    'def sample(x):\n    # /tmp/private\n    return x',
+                    'def sample(x):\n    return "\\x2ftmp/private"',
+                    'def sample(x):\n    return "jpeg_fdct"',
+                    'def sample(x):\n    # dag_1000 is private\n    return x',
+                    'def sample(x):\n    return "../private.json"',
+                    'def sample(x):\n    return "experiments/hidden.py"'):
+        try:
+            assert_clean(payload)
+        except ValueError:
+            result["negative_controls"]+=1
+        else:
+            raise ValueError("source canary escaped")
+    from run_bench import make_prompt
+    result["prompt_checks"]=0
+    for track in TRACKS:
+        for ident in cases(track,"dev"):
+            shape={k:(v[:2] if isinstance(v,list) else v) for k,v in graph(track,ident).items()}
+            for mode in MODES:
+                view=feedback(summary,mode,"cost" if mode=="active_query" else None)
+                policy=NULL[track]
+                make_prompt(track,shape,[dict(step=1,policy_sha256="0"*64,accepted=True,dev=view)],
+                            dict(policy=policy,policy_sha256="0"*64,dev=view),policy,mode)
+                result["prompt_checks"]+=1
     result.update(passed=True,leaks=0)
     return result
 

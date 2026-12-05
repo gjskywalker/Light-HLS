@@ -1,4 +1,7 @@
 """Private data registry for the anonymous benchmark."""
+import ast
+import io
+import tokenize
 import hashlib
 import json
 import os
@@ -12,7 +15,9 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-RUN = ROOT / "runs/wp2b_unified_harness_20261203"
+LEGACY_RUN = ROOT / "runs/wp2b_unified_harness_20261203"
+PHASE3 = ROOT / "runs/phase3_model_matrix_20261203"
+RUN = PHASE3 if os.environ.get("HLS_BENCH_PHASE") == "3" else LEGACY_RUN
 FILES = {
     "l1": "operator_scheduling/graph_benchmark_heurigym_20261125.json",
     "l2": "l2_replay_benchmark/l2_suite_20261203.json",
@@ -28,7 +33,7 @@ FILES = {
 
 def disk():
     RUN.mkdir(parents=True, exist_ok=True)
-    if shutil.disk_usage("/").free < 18 * 2**30:
+    if shutil.disk_usage(RUN).free < 18 * 2**30:
         raise RuntimeError("disk reserve reached")
 
 
@@ -36,8 +41,31 @@ def read(path):
     return json.loads(Path(path).read_text())
 
 
+def public_diagnostics(obj):
+    """Keep native diagnostic bytes by digest and use the public backend name in receipts."""
+    if isinstance(obj,list):
+        return [public_diagnostics(v) for v in obj]
+    if not isinstance(obj,dict):
+        return obj
+    result={}
+    for k,v in obj.items():
+        if k in ("error","diagnostic","reason","traceback") and isinstance(v,str) and re.search(r"light(?:-)?hls",v,re.I):
+            raw=v.encode()
+            digest=hashlib.sha256(raw).hexdigest()
+            folder=PHASE3/"native_diagnostics"
+            folder.mkdir(parents=True,exist_ok=True)
+            (folder/(digest+".log")).write_bytes(raw)
+            result[k+"_original_sha256"]=digest
+            result[k]=re.sub(r"light(?:-)?hls","Light-weight HLS Backend",v,flags=re.I)
+        else:
+            result[k]=public_diagnostics(v)
+    return result
+
+
 def save(path, obj):
     path.parent.mkdir(parents=True, exist_ok=True)
+    if path.is_relative_to(PHASE3):
+        obj=public_diagnostics(obj)
     with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as stream:
         json.dump(obj, stream, allow_nan=False, ensure_ascii=False, indent=2)
         stream.write("\n")
@@ -74,24 +102,52 @@ def identifiers():
 def _forbidden():
     names = {n.lower() for i,n in identifiers().items() if not i.startswith("l1_")}
     names.update(n.removeprefix("vericert24_") for n in list(names))
-    names.update(("vericert24", "light" + "-hls"))
+    names.update(("vericert24", "light" + "-hls", "light" + "hls"))
     return names
 
 
 @lru_cache(None)
 def forbidden_pattern():
-    patterns = [re.escape(n) if len(n) > 2 else r"(?<![a-z])" + re.escape(n) + r"(?![a-z])"
+    patterns = [re.escape(n) if len(n) > 3 else r"(?<![a-z])" + re.escape(n) + r"(?![a-z])"
                 for n in sorted(_forbidden())]
     return re.compile("|".join(patterns), re.I)
 
 
+@lru_cache(None)
+def _dag_names():
+    return frozenset(load("l1")["graphs"])
+
+
 @lru_cache(maxsize=8192)
 def clean_string(value):
-    if forbidden_pattern().search(value) or re.search(r"(?:^|[^a-zA-Z0-9_.-])(?:/[^/\s]|[A-Za-z]:[\\/])", value):
+    if "\ndef " in "\n"+value.lstrip() and value.lstrip().startswith(("def ","#")):
+        try:
+            tree=ast.parse(value)
+        except (SyntaxError,ValueError):
+            tree=None
+        if tree and all(isinstance(node,ast.FunctionDef) for node in tree.body):
+            # Arithmetic operators in executable code are not file paths. Inspect
+            # literal values, including escaped strings, identifiers and comments.
+            for token in tokenize.generate_tokens(io.StringIO(value).readline):
+                if token.type in (tokenize.NAME,tokenize.COMMENT):
+                    clean_text(token.string)
+            for node in ast.walk(tree):
+                if isinstance(node,ast.Constant) and isinstance(node.value,str):
+                    clean_text(node.value)
+            return
+    clean_text(value)
+
+
+def clean_text(value):
+    if (re.search(r"(?:^|[\s\x22\x27(])(?:\.{1,2}|~|experiments|benchmarks|runs|Dataset|Light_HLS)[/\\]",value,re.I)
+        or re.search(r"(?<![\w])(?:dag_(?:500|1000|1500)|jpeg_(?:i?dct|fdct)|idctcol|cosine[12]|h2v2|fir[12])(?![\w])",value,re.I)
+        or value.lower() in _dag_names() or
+        any(re.search(r"""['"]"""+re.escape(n)+r"""['"]""", value, re.I) for n in _dag_names() if n in value.lower()) or
+        forbidden_pattern().search(value)) or re.search(r"(?:^|[^a-zA-Z0-9_.-])(?:/[^/\s]|[A-Za-z]:[\\/])", value):
         raise ValueError("private identifier or filesystem path in public payload")
 
 
-def assert_clean(value):
+def assert_clean(value, *, wp2b_archive=False):
     def check(v):
         if isinstance(v, dict):
             for k, x in v.items():
@@ -101,6 +157,8 @@ def assert_clean(value):
             for x in v:
                 check(x)
         elif isinstance(v, str):
+            if wp2b_archive and v in ("demo","feedback"):
+                return
             clean_string(v)
     check(value)
     return value

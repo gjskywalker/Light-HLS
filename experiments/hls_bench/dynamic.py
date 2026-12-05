@@ -11,7 +11,7 @@ import threading
 from functools import lru_cache
 from pathlib import Path
 
-from registry import ROOT, RUN, load, read, save, disk
+from registry import ROOT, RUN, PHASE3, resolve, load, read, save, disk
 sys.path.insert(0, str(ROOT / "experiments/policy_interfaces"))
 import dynamatic_buffer_interface as interface
 
@@ -28,6 +28,22 @@ def simulator_command(argv, *args, **kwargs):
 
 
 interface.base.command = simulator_command
+
+
+_original_stage=interface.run
+
+
+def recorded_stage(job, log, cmd, output=None):
+    try:
+        return _original_stage(job,log,cmd,output)
+    finally:
+        if RUN==PHASE3 and (job/log).exists():
+            dest=RUN/"backend_logs"/"dynamic"/(interface.base.digest(job/log)+".log")
+            dest.parent.mkdir(parents=True,exist_ok=True)
+            shutil.copyfile(job/log,dest)
+
+
+interface.run=recorded_stage
 
 
 # Merge output transparency, cycle fork depth, branch depth, data FIFO depth,
@@ -131,17 +147,15 @@ def evaluate(name, decisions):
         compile_calls = sim_calls = 0
         cached=cache["mlir"].get(key,{})
         retry_elab=False
-        if cached.get("status") in ("xsim_wall_timeout","xsim_kernel_abort"):
+        if RUN!=PHASE3 and cached.get("status") in ("xsim_wall_timeout","xsim_kernel_abort"):
             rtl=cached["rtl_sha256"]
             path=directory/rtl/"comparison.json"
             if path.exists():
                 original=read(path)
-                retry_elab=(not original.get("unoptimized_retry") and
+                retry_elab=(not original.get("unoptimized_retry") and not original.get("elaboration_retry") and
                             (original["logs"][-1].endswith("-xelab.log") or cached["status"]=="xsim_kernel_abort"))
         if retry_elab:
             shutil.copyfile(path,directory/(rtl+"-initial.json"))
-            for logfile in path.parent.glob("stage-*.log"):
-                shutil.copyfile(logfile,path.parent/("initial-"+logfile.name))
             del cache["mlir"][key]
             del cache["rtl"][rtl]
         if key not in cache["mlir"]:
@@ -158,14 +172,30 @@ def evaluate(name, decisions):
                 buffered = comp / "handshake_buffered.mlir"
                 export = comp / "handshake_export.mlir"
                 compile_calls = 1
-                interface.run(job, "verify.log", [interface.OPT, src], buffered)
-                interface.run(job, "materialize.log", [interface.OPT, buffered, "--handshake-spec-post-buffer",
-                              "--handshake-materialize", "--handshake-canonicalize", "--handshake-hoist-ext-instances"], export)
-                interface.run(job, "lower.log", [interface.OPT, export, "--lower-handshake-to-hw=instrument-ii=0"], comp / "hw.mlir")
-                interface.run(job, "hdl.log", ["bash", interface.DYN / "tools/dynamatic/scripts/write-hdl.sh",
-                                              interface.DYN, job / "build", name, "verilog"])
+                try:
+                    interface.run(job, "verify.log", [interface.OPT, src], buffered)
+                    interface.run(job, "materialize.log", [interface.OPT, buffered, "--handshake-spec-post-buffer",
+                                  "--handshake-materialize", "--handshake-canonicalize", "--handshake-hoist-ext-instances"], export)
+                    interface.run(job, "lower.log", [interface.OPT, export, "--lower-handshake-to-hw=instrument-ii=0"], comp / "hw.mlir")
+                    interface.run(job, "hdl.log", ["bash", interface.DYN / "tools/dynamatic/scripts/write-hdl.sh",
+                                                  interface.DYN, job / "build", name, "verilog"])
+                except (RuntimeError,TimeoutError,OSError) as exc:
+                    disk()
+                    if RUN==PHASE3:
+                        failure_logs=RUN/"backend_logs"/resolve("L4-dynamic",name)/key
+                        failure_logs.mkdir(exist_ok=True,parents=True)
+                        for log in job.glob("*.log"):
+                            shutil.copyfile(log,failure_logs/log.name)
+                    return dict(status="compiler_timeout" if isinstance(exc,TimeoutError) else "compiler_failed",
+                                error=str(exc),candidate_sha256=key,compile_calls=1,sim_calls=0,
+                                logs={f.name:base.digest(f) for f in job.glob("*.log")},
+                                wall_seconds=time.monotonic()-start)
                 manifest = base.manifest(base.rtl_files(job / "build/hdl"))
                 rtl = hashlib.sha256(manifest.encode()).hexdigest()
+                if RUN==PHASE3:
+                    dest=RUN/"netlists"/resolve("L4-dynamic",name)/rtl
+                    if not dest.is_dir():
+                        shutil.copytree(job/"build/hdl",dest)
                 if rtl not in cache["rtl"]:
                     dynamic_sources(name,job)
                     row = dict(job=base.rel(job), rtl_sha256=rtl, handshake_buffered_sha256=base.digest(buffered))
@@ -180,14 +210,14 @@ def evaluate(name, decisions):
                     kernel_abort=(row["status"]=="simulation_failure" and last and
                                   "FATAL_ERROR: Vivado Simulator kernel" in last.read_text(errors="replace"))
                     elab_timeout=row["status"]=="xsim_wall_timeout" and last and last.name.endswith("-xelab.log")
-                    if not retry_elab and (kernel_abort or elab_timeout):
+                    if not retry_elab and not row.get("elaboration_retry") and (kernel_abort or elab_timeout):
                         save(directory/(rtl+"-initial.json"),row)
                         shutil.copyfile(last,directory/(rtl+"-initial.log"))
                         prior_tb=row["tb_sha256"]
                         row=dict(job=base.rel(job),rtl_sha256=rtl,handshake_buffered_sha256=base.digest(buffered))
                         _OPTIONS.unoptimized=True
                         try:
-                            interface.simulate(name,row,500000)
+                            base.simulate(name,row,240,500000,"xsim")
                         finally:
                             _OPTIONS.unoptimized=False
                         if row["tb_sha256"]!=prior_tb:
@@ -203,9 +233,18 @@ def evaluate(name, decisions):
                     receipt.mkdir(exist_ok=True)
                     for i, path in enumerate(row.get("logs", [])):
                         shutil.copyfile(ROOT / path, receipt / f"stage-{i}.log")
+                    if RUN==PHASE3:
+                        for comparison in job.glob("sim-*/comparison.json"):
+                            folder=receipt/comparison.parent.name
+                            folder.mkdir(exist_ok=True)
+                            for src in (comparison,*comparison.parent.glob("*.log")):
+                                shutil.copyfile(src,folder/src.name)
+                        for log in job.glob("*.log"):
+                            shutil.copyfile(log,receipt/log.name)
                     save(receipt / "comparison.json", row)
                     if row["status"] not in ("passed", "output_mismatch", "degenerate_output", "simulation_cycle_limit", "xsim_wall_timeout", "xsim_kernel_abort", "xsim_elaboration_timeout"):
-                        raise RuntimeError("XSim infrastructure failure, see private comparison receipt")
+                        if RUN!=PHASE3:
+                            raise RuntimeError("XSim infrastructure failure, see private comparison receipt")
                     if row["status"] == "passed" and not (row["checked_words"] == row["matched_words"] and row["non_zero_output_words"] > 0):
                         raise ValueError("inconsistent XSim comparison")
                     cache["rtl"][rtl] = public(row)

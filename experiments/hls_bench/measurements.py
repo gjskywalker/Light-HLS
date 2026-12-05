@@ -1,6 +1,6 @@
 """Normalize verified measurements without exposing private archive records."""
 from functools import lru_cache
-from registry import identifiers, load
+from registry import PHASE3, RUN, identifiers, load
 
 PASS = {"valid","passed","cap_fallback"}
 
@@ -92,7 +92,9 @@ def normalize(track, ident, r):
             row["ir_sha256"]=r.get("handshake_transformed_sha256",ref_ir)
     if status=="xsim_wall_timeout":
         row["timeout_stage"]=r.get("timeout_stage","unknown")
-    for k in ("probe_count","compile_calls","sim_calls","wall_seconds","matched_words","checked_words","non_zero_output_words",
+    phase3_fields=("error","diagnostic","decision_sha256","cache_hit","new_compile_calls","new_sim_calls",
+                   "logical_compile_calls","logical_sim_calls","outside_grid") if RUN==PHASE3 else ()
+    for k in (*phase3_fields,"probe_count","compile_calls","sim_calls","wall_seconds","matched_words","checked_words","non_zero_output_words",
               "timed_out","candidate_sha256","handshake_buffered_sha256","tb_sha256","expected_sha256"):
         if k in r:
             row[k]=r[k]

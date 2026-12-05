@@ -3,27 +3,39 @@
 import argparse
 import hashlib
 import json
+import os
 import sys
 import time
 from pathlib import Path
 
 sys.dont_write_bytecode=True
+if "--provider" in sys.argv:
+    os.environ.setdefault("HLS_BENCH_PHASE","3")
 from attribution import COST, report, selection_key, table
-from model_adapters import MODES, QUERIES, call, feedback
+from model_adapters import MODES, QUERIES, TOKEN_KEYS, call, feedback
 from policies import evaluate
-from registry import ENTRIES, HERE, RUN, TRACKS, assert_clean, cases, disk, graph, read, save
+from registry import ENTRIES, HERE, RUN, PHASE3, TRACKS, assert_clean, cases, disk, graph, read, save
 from summary import controls
 from tests_anonymization import audit
 
 PUBLISHED=HERE/"wp2b_baselines_20261203.json"
 CONTRACT={
-    "L1":"schedule(graph) -> list of integer starts in node order. nodes=[index,kind], edges=[u,v], delay and resource map kinds.",
-    "L2":"schedule(graph) -> list of integer starts, or priority(op) -> finite score. Nodes have latency, opcode, resources and native_start.",
-    "L3":"select_loops(graph) -> {'loop_ids':[up to 3 distinct indices]} or {'weights':[5 integers in -64..64]}. loops have id and features in source order.",
-    "L4-static":"select_chaining(graph) -> {'combinational_ids':[node ids], optional 'exit_budget_ns':number} or {'params':[percent,bool,fanout]}.",
-    "L4-dynamic":"place_buffers(graph) -> list of {'channel_id':index,'type':'oehb'|'tehb'|'fifo','slots':integer}.",
+    "L1": "schedule(graph) returns one nonnegative integer start per node in index order. Each node is [index, kind]. Each edge [u,v] requires start[v] >= start[u] + delay[kind_u]. During the entire half-open execution interval, occupied units of each kind must stay within resource[kind]. The objective is the maximum finish time. Graphs may be large. Use a scalable topological scheduler.",
+    "L2": "schedule(graph) returns one nonnegative integer start per node, or priority(op) returns a finite score (larger wins). Nodes have native_start, latency, opcode, resources. Edges enforce predecessor completion and ports limit starts per resource per cycle. Graph legality precedes hidden microarchitecture replay and two independent RTL checks. A changed legal graph schedule can fail replay. For priority, op exposes opcode, latency, tail, fanout, downstream_requests, uses_port, cycle, competing_requests.",
+    "L3": "select_loops(graph) returns {'loop_ids':[at most 3 distinct integer indices into loops]} or {'weights':[5 integers in -64..64]}. Each loop has id and a five-integer feature vector. Selected probes are filtered for positive predicted benefit and nonoverlap before joint deployment.",
+    "L4-static": "select_chaining(graph) returns {'combinational_ids':[distinct node ids with admissible True], optionally 'exit_budget_ns':b with 5.0 <= b <= max_safe_budget_ns}. Respect cumulative path delay. Alternatively return {'params':[percent,bool,fanout]}. Grid percent is 55 to 95 in steps of 5; fanout is 0,1,2,4,8. With fanout 0, all integer percents from 70 through 95 are also registered. Per-class hardware unit caps and identical storage are mandatory for every rule. Excess resources revert to native cycles even if simulation passes.",
+    "L4-dynamic": "place_buffers(graph) returns a list of {'channel_id':int,'type':'oehb' or 'tehb' or 'fifo','slots':int}. Both oehb and tehb require slots == 1. For fifo, 1 <= slots <= max_slots (64). Total opaque and transparent slots per channel must each respect its corresponding max_opaque or max_transparent when supplied, and 64. Account for minimums, cycles and handshakes. Deployment requires completion and exact nonzero output.",
 }
 
+
+def make_prompt(track,shape,history,incumbent,previous,mode):
+    prompt=dict(contract=CONTRACT[track],example_fields=shape,
+                instruction="Return exactly one JSON object with policy as a string containing only Python function definitions. Do not use tools, files, imports, instance names or identifiers beginning with underscores. Allowed builtins: abs all any bool dict enumerate float int len list max min range reversed round set sorted sum tuple zip. Allowed methods: add append clear copy count discard extend get index items keys pop remove reverse setdefault sort update values. Avoid annotations, exceptions and formatted string literals. Three CPU seconds per graph.",
+                objective="Maximize valid_count, then minimize deployed cycle ratio. Exact ties keep the first winner.",
+                dev_history=history,incumbent=incumbent,previous_policy=previous)
+    if mode=="active_query":
+        prompt.update(query_options=list(QUERIES),query_instruction="Also return query as one of these names. Only its diagnostic will be shown.")
+    return assert_clean(prompt)
 
 def refs(track,split,budget=None):
     result=controls(track,split)
@@ -46,63 +58,84 @@ def model_eval(args,seed):
     sample=graph(args.track,ids[0])
     shape={k:(v[:2] if isinstance(v,list) else v) for k,v in sample.items()}
     history=[]
-    best_code=None
-    best_score=None
-    best_feedback=None
-    costs=dict.fromkeys(COST,0)
+    views=[]
+    incumbent=previous=best_key=None
     started=time.monotonic()
-    usage_missing=set()
-    for step in range(args.budget):
-        prompt=dict(contract=CONTRACT[args.track],example_fields=shape,
-                    instruction="Return JSON with a policy string of Python functions. No imports, files, instance identifiers or external tools.",
-                    objective="Maximize valid_count, then minimize score (deployed cycle ratio). Exact ties keep the incumbent.",
-                    incumbent=best_code,dev_feedback=best_feedback)
-        if args.feedback=="active_query":
-            prompt["query_options"]=list(QUERIES)
-            prompt["query_instruction"]="Include one query name with your proposal for its diagnostic."
-        # Source is untrusted output. Only reusable policy code enters future prompts.
-        reply,receipt=call(args.provider,args.model,assert_clean(prompt))
-        src=reply.get("policy","") if isinstance(reply,dict) else ""
-        rows=evaluate(args.track,"dev",src if isinstance(src,str) else "")
+    steps=getattr(args,"checkpoint_dir",None)
+    restored_seconds=0.0
+    for step in range(1,args.budget+1):
+        prompt=make_prompt(args.track,shape,views,incumbent,previous,args.feedback)
+        if getattr(args,"smoke_minimal",False):
+            prompt["objective"]="Interface check only. Return a short feasible schedule. It is sufficient to run one ready node at a time in topological order. Keep the policy simple."
+            assert_clean(prompt)
+        response_file=steps/f"{step}-response.json" if steps else None
+        if response_file and not response_file.exists():
+            archived=PHASE3/"protocol_recovery"/"original"/steps.name/response_file.name
+            if archived.is_file():
+                original=read(archived)
+                if original["prompt"]==prompt:
+                    save(response_file,original)
+        if response_file and response_file.is_file():
+            prior=read(response_file)
+            if prior["prompt"]!=prompt:
+                raise RuntimeError("resume prompt mismatch")
+            reply,receipt=prior["reply"],prior["receipt"]
+            restored_seconds+=receipt["wall_seconds"]
+        else:
+            reply,receipt=call(args.provider,args.model,prompt,timeout=args.timeout,effort=args.reasoning_effort)
+            if response_file:
+                save(response_file,dict(prompt=prompt,reply=reply,receipt=receipt))
+        src=(reply or {}).get("policy","")
+        query=(reply or {}).get("query")
+        try:
+            assert_clean(src)
+            clean=True
+        except ValueError:
+            clean=False
+        dev_file=steps/f"{step}-dev.json" if steps else None
+        if dev_file and dev_file.is_file():
+            rows=read(dev_file)
+            restored_seconds+=sum(row.get("wall_seconds",0) for row in rows)
+        else:
+            rows=evaluate(args.track,"dev",src if clean else "")
+            if dev_file:
+                save(dev_file,rows)
         r=report(args.track,"dev","proposal",rows)
-        query=reply.get("query") if isinstance(reply,dict) else None
         view=feedback(r,args.feedback,query if query in QUERIES else None)
-        step_info={"candidate":step+1,"usage":receipt,"dev":view}
-        ok=any(row["gates"][0] for row in rows)
-        if ok:
-            from policies import check_policy
-            entry="priority" if args.track=="L2" and "def schedule(" not in src else ENTRIES[args.track]
-            check_policy(src,entry)
-            step_info["policy_sha256"]=hashlib.sha256(src.encode()).hexdigest()
-            key=selection_key(r)
-            if best_score is None or key<best_score:
-                best_score,best_code=key,src
-        # The next request gets the last candidate's feedback and its identity,
-        # as well as the incumbent, even when a proposal was rejected.
-        best_feedback=dict(previous_candidate=step_info.get("policy_sha256"),result=view)
-        history.append(step_info)
-        for k in ("input_tokens","output_tokens","reasoning_tokens"):
-            if receipt[k] is None:
-                usage_missing.add(k)
-            else:
-                costs[k]+=receipt[k]
-        for k in ("compile_calls","sim_calls","vivado_calls"):
-            costs[k]+=r["cost"][k]
-    for k in usage_missing:
-        costs[k]=None
-    rows=evaluate(args.track,args.split,best_code or "")
-    for k in ("compile_calls","sim_calls","vivado_calls"):
-        costs[k]+=sum(r.get(k,0) or 0 for r in rows)
-    costs["wall_seconds"]=time.monotonic()-started
-    if best_code:
-        policy_hash=hashlib.sha256(best_code.encode()).hexdigest()
-        folder=RUN/"model_policies"/policy_hash
-        folder.mkdir(parents=True,exist_ok=True)
-        (folder/"policy.py").write_text(best_code)
-    r=report(args.track,args.split,"model_policy",rows,refs(args.track,args.split,args.budget),costs)
-    r.update(seed=seed,feedback=args.feedback,budget=args.budget,provider=args.provider,model=args.model,
-             dev_trajectory=history,selected_policy_sha256=hashlib.sha256(best_code.encode()).hexdigest() if best_code else None)
-    return r
+        digest=hashlib.sha256(src.encode()).hexdigest() if src else None
+        eligible=clean and r["valid_count"]>0
+        accepted=eligible and (best_key is None or selection_key(r)<best_key)
+        if accepted:
+            best_key=selection_key(r)
+            incumbent=dict(policy=src,policy_sha256=digest,dev=view)
+        previous=src if clean and src and not accepted else None
+        entry=dict(step=step,policy_sha256=digest,accepted=accepted,dev=view)
+        views.append(entry)
+        history.append(dict(entry,usage=receipt,policy=src,prompt_clean=clean,query=query,report=r,
+                            prefix_winner=incumbent["policy_sha256"] if incumbent else None,
+                            prefix_score=incumbent["dev"] if incumbent else dict(valid_count=0,score=1.0)))
+    if incumbent:
+        from native_inputs import materialize
+        materialize(RUN/"model_policies"/incumbent["policy_sha256"]/"policy.py",incumbent["policy"])
+    reports=[]
+    splits=[args.split]
+    if args.track in ("L3","L4-static") and args.split in ("eval","holdout"):
+        splits=["eval","holdout"]
+    search_cost={k:sum(e["usage"][k] for e in history) if all(e["usage"][k] is not None for e in history)
+                 else None for k in TOKEN_KEYS}
+    search_seconds=time.monotonic()-started+restored_seconds
+    for split in splits:
+        begin=time.monotonic()
+        rows=evaluate(args.track,split,incumbent["policy"] if incumbent else "")
+        cost={k:sum(e["report"]["cost"][k] for e in history)+sum(r.get(k,0) or 0 for r in rows)
+              for k in ("compile_calls","sim_calls","vivado_calls")}
+        cost.update({k:search_cost[k] for k in COST if k in search_cost},wall_seconds=search_seconds+time.monotonic()-begin)
+        r=report(args.track,split,"model_policy",rows,refs(args.track,split,args.budget),cost)
+        r.update(seed=seed,feedback=args.feedback,budget=args.budget,provider=args.provider,model=args.model,
+                 reasoning_effort=args.reasoning_effort,selected_policy_sha256=incumbent["policy_sha256"] if incumbent else None)
+        reports.append(r)
+    return dict(reports=reports,dev_trajectory=history,search_tokens=search_cost,search_seconds=search_seconds,
+                wall_seconds=time.monotonic()-started,restored_seconds=restored_seconds)
 
 
 def main():
@@ -114,9 +147,11 @@ def main():
     e.add_argument("--track",choices=list(TRACKS),required=True)
     src=e.add_mutually_exclusive_group(required=True)
     src.add_argument("--policy",type=Path)
-    src.add_argument("--provider",choices=("claude","codex"))
+    src.add_argument("--provider",choices=("agy","codex","claude"))
     e.add_argument("--physical",action="store_true",help="追加同网表 100 MHz 布线回执的部署归因")
     e.add_argument("--model")
+    e.add_argument("--reasoning-effort",choices=("low","medium","high"),default="medium")
+    e.add_argument("--timeout",type=int,default=180)
     e.add_argument("--feedback",choices=MODES,default="fixed_diagnostics")
     e.add_argument("--budget",type=int,default=1)
     e.add_argument("--seeds",type=int,nargs="+",default=[11])
@@ -155,7 +190,11 @@ def main():
             result["policy_sha256"]=hashlib.sha256(source.encode()).hexdigest()
             reports=[result]
         else:
-            reports=[model_eval(args,seed) for seed in args.seeds]
+            reports=[]
+            for seed in args.seeds:
+                run=model_eval(args,seed)
+                for r in run["reports"]:
+                    reports.append(dict(r,dev_trajectory=run["dev_trajectory"],search_tokens=run["search_tokens"]))
             result=reports[0] if len(reports)==1 else {"schema_version":"v1","reports":reports}
         if args.physical:
             if args.track not in ("L4-static","L4-dynamic"):
