@@ -1,0 +1,169 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "Binding": {
+      "additionalProperties": false,
+      "properties": {
+        "fu_id": {
+          "title": "Fu Id",
+          "type": "string"
+        },
+        "clique_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Clique Id"
+        }
+      },
+      "required": [
+        "fu_id"
+      ],
+      "title": "Binding",
+      "type": "object"
+    },
+    "Constraint": {
+      "additionalProperties": false,
+      "properties": {
+        "u": {
+          "title": "U",
+          "type": "string"
+        },
+        "v": {
+          "title": "V",
+          "type": "string"
+        },
+        "rhs": {
+          "title": "Rhs",
+          "type": "integer"
+        },
+        "kind": {
+          "title": "Kind",
+          "type": "string"
+        }
+      },
+      "required": [
+        "u",
+        "v",
+        "rhs",
+        "kind"
+      ],
+      "title": "Constraint",
+      "type": "object"
+    },
+    "Gate2Report": {
+      "additionalProperties": false,
+      "properties": {
+        "passed": {
+          "title": "Passed",
+          "type": "boolean"
+        },
+        "checks": {
+          "additionalProperties": {
+            "type": "boolean"
+          },
+          "title": "Checks",
+          "type": "object"
+        },
+        "errors": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Errors",
+          "type": "array"
+        }
+      },
+      "required": [
+        "passed",
+        "checks",
+        "errors"
+      ],
+      "title": "Gate2Report",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": "1.0",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "design_id": {
+      "title": "Design Id",
+      "type": "string"
+    },
+    "op_schedule": {
+      "patternProperties": {
+        "^op_[0-9]+$": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "title": "Op Schedule",
+      "type": "object",
+      "additionalProperties": false
+    },
+    "loop_ii": {
+      "patternProperties": {
+        "^loop_[0-9]+$": {
+          "exclusiveMinimum": 0,
+          "type": "integer"
+        }
+      },
+      "title": "Loop Ii",
+      "type": "object",
+      "additionalProperties": false
+    },
+    "gate2_report": {
+      "$ref": "#/$defs/Gate2Report"
+    },
+    "sdc_constraints": {
+      "anyOf": [
+        {
+          "items": {
+            "$ref": "#/$defs/Constraint"
+          },
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Sdc Constraints"
+    },
+    "resource_binding": {
+      "anyOf": [
+        {
+          "patternProperties": {
+            "^op_[0-9]+$": {
+              "$ref": "#/$defs/Binding"
+            }
+          },
+          "type": "object",
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Resource Binding"
+    }
+  },
+  "required": [
+    "schema_version",
+    "design_id",
+    "op_schedule",
+    "loop_ii",
+    "gate2_report"
+  ],
+  "title": "Schedule",
+  "type": "object"
+}

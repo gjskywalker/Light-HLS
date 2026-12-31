@@ -1,0 +1,863 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "Checks": {
+      "additionalProperties": false,
+      "properties": {
+        "single_entry": {
+          "title": "Single Entry",
+          "type": "boolean"
+        },
+        "acyclic_body": {
+          "title": "Acyclic Body",
+          "type": "boolean"
+        },
+        "clone_provenance": {
+          "title": "Clone Provenance",
+          "type": "boolean"
+        },
+        "phg_soundness": {
+          "title": "Phg Soundness",
+          "type": "boolean"
+        },
+        "promotion_safety": {
+          "title": "Promotion Safety",
+          "type": "boolean"
+        },
+        "waw_pruning_soundness": {
+          "title": "Waw Pruning Soundness",
+          "type": "boolean"
+        },
+        "semantic_equivalence": {
+          "title": "Semantic Equivalence",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "single_entry",
+        "acyclic_body",
+        "clone_provenance",
+        "phg_soundness",
+        "promotion_safety",
+        "waw_pruning_soundness",
+        "semantic_equivalence"
+      ],
+      "title": "Checks",
+      "type": "object"
+    },
+    "Clone": {
+      "additionalProperties": false,
+      "properties": {
+        "bb": {
+          "pattern": "^bb_[0-9]+$",
+          "title": "Bb",
+          "type": "string"
+        },
+        "clone_of": {
+          "pattern": "^bb_[0-9]+$",
+          "title": "Clone Of",
+          "type": "string"
+        },
+        "op_map": {
+          "patternProperties": {
+            "^op_[0-9]+$": {
+              "pattern": "^op_[0-9]+$",
+              "type": "string"
+            }
+          },
+          "title": "Op Map",
+          "type": "object",
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "bb",
+        "clone_of",
+        "op_map"
+      ],
+      "title": "Clone",
+      "type": "object"
+    },
+    "DAG": {
+      "additionalProperties": false,
+      "properties": {
+        "edges": {
+          "items": {
+            "$ref": "#/$defs/DAGEdge"
+          },
+          "title": "Edges",
+          "type": "array"
+        },
+        "pruned_waw_edges": {
+          "items": {
+            "$ref": "#/$defs/Pruned"
+          },
+          "title": "Pruned Waw Edges",
+          "type": "array"
+        }
+      },
+      "required": [
+        "edges",
+        "pruned_waw_edges"
+      ],
+      "title": "DAG",
+      "type": "object"
+    },
+    "DAGEdge": {
+      "additionalProperties": false,
+      "properties": {
+        "src": {
+          "pattern": "^op_[0-9]+$",
+          "title": "Src",
+          "type": "string"
+        },
+        "dst": {
+          "pattern": "^op_[0-9]+$",
+          "title": "Dst",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "SSA_RAW",
+            "MEM_RAW",
+            "MEM_WAR",
+            "MEM_WAW",
+            "REG_WAW",
+            "CTRL"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "distance": {
+          "minimum": 0,
+          "title": "Distance",
+          "type": "integer"
+        },
+        "may_alias": {
+          "title": "May Alias",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "src",
+        "dst",
+        "kind",
+        "distance",
+        "may_alias"
+      ],
+      "title": "DAGEdge",
+      "type": "object"
+    },
+    "Exclusion": {
+      "additionalProperties": false,
+      "properties": {
+        "bb": {
+          "pattern": "^bb_[0-9]+$",
+          "title": "Bb",
+          "type": "string"
+        },
+        "score": {
+          "minimum": 0,
+          "title": "Score",
+          "type": "number"
+        },
+        "reason": {
+          "enum": [
+            "cold",
+            "large",
+            "hazard"
+          ],
+          "title": "Reason",
+          "type": "string"
+        }
+      },
+      "required": [
+        "bb",
+        "score",
+        "reason"
+      ],
+      "title": "Exclusion",
+      "type": "object"
+    },
+    "GateReport": {
+      "additionalProperties": false,
+      "properties": {
+        "passed": {
+          "title": "Passed",
+          "type": "boolean"
+        },
+        "checks": {
+          "$ref": "#/$defs/Checks"
+        },
+        "errors": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Errors",
+          "type": "array"
+        }
+      },
+      "required": [
+        "passed",
+        "checks",
+        "errors"
+      ],
+      "title": "GateReport",
+      "type": "object"
+    },
+    "Hyperblock": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "pattern": "^hb_[0-9]+$",
+          "title": "Id",
+          "type": "string"
+        },
+        "entry_bb": {
+          "pattern": "^bb_[0-9]+$",
+          "title": "Entry Bb",
+          "type": "string"
+        },
+        "selected_bbs": {
+          "items": {
+            "pattern": "^bb_[0-9]+$",
+            "type": "string"
+          },
+          "title": "Selected Bbs",
+          "type": "array"
+        },
+        "excluded_bbs": {
+          "items": {
+            "$ref": "#/$defs/Exclusion"
+          },
+          "title": "Excluded Bbs",
+          "type": "array"
+        },
+        "scores": {
+          "patternProperties": {
+            "^bb_[0-9]+$": {
+              "minimum": 0,
+              "type": "number"
+            }
+          },
+          "title": "Scores",
+          "type": "object",
+          "additionalProperties": false
+        },
+        "legalization": {
+          "$ref": "#/$defs/Legalization"
+        },
+        "routes": {
+          "items": {
+            "$ref": "#/$defs/Route"
+          },
+          "title": "Routes",
+          "type": "array"
+        },
+        "phg": {
+          "$ref": "#/$defs/PHG"
+        },
+        "operations": {
+          "items": {
+            "$ref": "#/$defs/PredicatedOp"
+          },
+          "title": "Operations",
+          "type": "array"
+        },
+        "pruned_dag": {
+          "$ref": "#/$defs/DAG"
+        },
+        "optimizations": {
+          "$ref": "#/$defs/Optimizations"
+        }
+      },
+      "required": [
+        "id",
+        "entry_bb",
+        "selected_bbs",
+        "excluded_bbs",
+        "scores",
+        "legalization",
+        "routes",
+        "phg",
+        "operations",
+        "pruned_dag",
+        "optimizations"
+      ],
+      "title": "Hyperblock",
+      "type": "object"
+    },
+    "Incoming": {
+      "additionalProperties": false,
+      "properties": {
+        "bb": {
+          "pattern": "^bb_[0-9]+$",
+          "title": "Bb",
+          "type": "string"
+        },
+        "value": {
+          "pattern": "^(op_[0-9]+|arg_[0-9]+|const:.+)$",
+          "title": "Value",
+          "type": "string"
+        }
+      },
+      "required": [
+        "bb",
+        "value"
+      ],
+      "title": "Incoming",
+      "type": "object"
+    },
+    "Legalization": {
+      "additionalProperties": false,
+      "properties": {
+        "tail_duplications": {
+          "items": {
+            "$ref": "#/$defs/Clone"
+          },
+          "title": "Tail Duplications",
+          "type": "array"
+        },
+        "loop_peelings": {
+          "items": {
+            "$ref": "#/$defs/Peel"
+          },
+          "title": "Loop Peelings",
+          "type": "array"
+        },
+        "peeled_clones": {
+          "items": {
+            "$ref": "#/$defs/Clone"
+          },
+          "title": "Peeled Clones",
+          "type": "array"
+        }
+      },
+      "required": [
+        "tail_duplications",
+        "loop_peelings",
+        "peeled_clones"
+      ],
+      "title": "Legalization",
+      "type": "object"
+    },
+    "Merge": {
+      "additionalProperties": false,
+      "properties": {
+        "kept": {
+          "pattern": "^op_[0-9]+$",
+          "title": "Kept",
+          "type": "string"
+        },
+        "removed": {
+          "pattern": "^op_[0-9]+$",
+          "title": "Removed",
+          "type": "string"
+        },
+        "predicates": {
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "pattern": "^p_[0-9]+(_[TF])?$",
+              "type": "string"
+            },
+            {
+              "pattern": "^p_[0-9]+(_[TF])?$",
+              "type": "string"
+            }
+          ],
+          "title": "Predicates",
+          "type": "array"
+        },
+        "to_pred": {
+          "pattern": "^p_[0-9]+(_[TF])?$",
+          "title": "To Pred",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kept",
+        "removed",
+        "predicates",
+        "to_pred"
+      ],
+      "title": "Merge",
+      "type": "object"
+    },
+    "Optimizations": {
+      "additionalProperties": false,
+      "properties": {
+        "node_splits": {
+          "items": {
+            "$ref": "#/$defs/Split"
+          },
+          "title": "Node Splits",
+          "type": "array"
+        },
+        "promotions": {
+          "items": {
+            "$ref": "#/$defs/Promotion"
+          },
+          "title": "Promotions",
+          "type": "array"
+        },
+        "mergings": {
+          "items": {
+            "$ref": "#/$defs/Merge"
+          },
+          "title": "Mergings",
+          "type": "array"
+        }
+      },
+      "title": "Optimizations",
+      "type": "object"
+    },
+    "PHG": {
+      "additionalProperties": false,
+      "properties": {
+        "root_pred": {
+          "pattern": "^p_[0-9]+(_[TF])?$",
+          "title": "Root Pred",
+          "type": "string"
+        },
+        "nodes": {
+          "items": {
+            "$ref": "#/$defs/Predicate"
+          },
+          "title": "Nodes",
+          "type": "array"
+        },
+        "disjoint_pairs": {
+          "items": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "pattern": "^p_[0-9]+(_[TF])?$",
+                "type": "string"
+              },
+              {
+                "pattern": "^p_[0-9]+(_[TF])?$",
+                "type": "string"
+              }
+            ],
+            "type": "array"
+          },
+          "title": "Disjoint Pairs",
+          "type": "array"
+        }
+      },
+      "required": [
+        "root_pred",
+        "nodes",
+        "disjoint_pairs"
+      ],
+      "title": "PHG",
+      "type": "object"
+    },
+    "Peel": {
+      "additionalProperties": false,
+      "properties": {
+        "loop_id": {
+          "pattern": "^loop_[0-9]+$",
+          "title": "Loop Id",
+          "type": "string"
+        },
+        "peel_count": {
+          "exclusiveMinimum": 0,
+          "title": "Peel Count",
+          "type": "integer"
+        },
+        "peeled_bbs": {
+          "items": {
+            "pattern": "^bb_[0-9]+$",
+            "type": "string"
+          },
+          "title": "Peeled Bbs",
+          "type": "array"
+        },
+        "residual_bbs": {
+          "items": {
+            "pattern": "^bb_[0-9]+$",
+            "type": "string"
+          },
+          "title": "Residual Bbs",
+          "type": "array"
+        }
+      },
+      "required": [
+        "loop_id",
+        "peel_count",
+        "peeled_bbs",
+        "residual_bbs"
+      ],
+      "title": "Peel",
+      "type": "object"
+    },
+    "Predicate": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "pattern": "^p_[0-9]+(_[TF])?$",
+          "title": "Id",
+          "type": "string"
+        },
+        "expr": {
+          "title": "Expr",
+          "type": "string"
+        },
+        "parent": {
+          "anyOf": [
+            {
+              "pattern": "^p_[0-9]+(_[TF])?$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Parent"
+        },
+        "defining_op": {
+          "anyOf": [
+            {
+              "pattern": "^(op_[0-9]+|arg_[0-9]+|const:.+)$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Defining Op"
+        },
+        "sense": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Sense"
+        }
+      },
+      "required": [
+        "id",
+        "expr",
+        "parent",
+        "defining_op",
+        "sense"
+      ],
+      "title": "Predicate",
+      "type": "object"
+    },
+    "PredicatedOp": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "pattern": "^op_[0-9]+$",
+          "title": "Id",
+          "type": "string"
+        },
+        "orig_op_id": {
+          "pattern": "^op_[0-9]+$",
+          "title": "Orig Op Id",
+          "type": "string"
+        },
+        "clone_of": {
+          "anyOf": [
+            {
+              "pattern": "^op_[0-9]+$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Clone Of"
+        },
+        "bb_origin": {
+          "pattern": "^bb_[0-9]+$",
+          "title": "Bb Origin",
+          "type": "string"
+        },
+        "bb": {
+          "pattern": "^bb_[0-9]+$",
+          "title": "Bb",
+          "type": "string"
+        },
+        "opcode": {
+          "title": "Opcode",
+          "type": "string"
+        },
+        "bitwidth": {
+          "minimum": 0,
+          "title": "Bitwidth",
+          "type": "integer"
+        },
+        "fu_type": {
+          "title": "Fu Type",
+          "type": "string"
+        },
+        "predicate": {
+          "pattern": "^p_[0-9]+(_[TF])?$",
+          "title": "Predicate",
+          "type": "string"
+        },
+        "inputs": {
+          "items": {
+            "pattern": "^(op_[0-9]+|arg_[0-9]+|const:.+)$",
+            "type": "string"
+          },
+          "title": "Inputs",
+          "type": "array"
+        },
+        "output": {
+          "anyOf": [
+            {
+              "pattern": "^op_[0-9]+$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Output"
+        },
+        "side_effect": {
+          "enum": [
+            "none",
+            "load",
+            "store",
+            "call",
+            "branch",
+            "ret"
+          ],
+          "title": "Side Effect",
+          "type": "string"
+        },
+        "phi_incoming": {
+          "items": {
+            "$ref": "#/$defs/Incoming"
+          },
+          "title": "Phi Incoming",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "orig_op_id",
+        "clone_of",
+        "bb_origin",
+        "bb",
+        "opcode",
+        "bitwidth",
+        "fu_type",
+        "predicate",
+        "inputs",
+        "output",
+        "side_effect",
+        "phi_incoming"
+      ],
+      "title": "PredicatedOp",
+      "type": "object"
+    },
+    "Promotion": {
+      "additionalProperties": false,
+      "properties": {
+        "op_id": {
+          "pattern": "^op_[0-9]+$",
+          "title": "Op Id",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "Type 1",
+            "Type 2",
+            "Rename"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "from_pred": {
+          "pattern": "^p_[0-9]+(_[TF])?$",
+          "title": "From Pred",
+          "type": "string"
+        },
+        "to_pred": {
+          "pattern": "^p_[0-9]+(_[TF])?$",
+          "title": "To Pred",
+          "type": "string"
+        },
+        "safety_passed": {
+          "title": "Safety Passed",
+          "type": "boolean"
+        },
+        "renamed_to": {
+          "anyOf": [
+            {
+              "pattern": "^op_[0-9]+$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Renamed To"
+        }
+      },
+      "required": [
+        "op_id",
+        "kind",
+        "from_pred",
+        "to_pred",
+        "safety_passed",
+        "renamed_to"
+      ],
+      "title": "Promotion",
+      "type": "object"
+    },
+    "Pruned": {
+      "additionalProperties": false,
+      "properties": {
+        "edge": {
+          "$ref": "#/$defs/DAGEdge"
+        },
+        "proof_pair": {
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "pattern": "^p_[0-9]+(_[TF])?$",
+              "type": "string"
+            },
+            {
+              "pattern": "^p_[0-9]+(_[TF])?$",
+              "type": "string"
+            }
+          ],
+          "title": "Proof Pair",
+          "type": "array"
+        }
+      },
+      "required": [
+        "edge",
+        "proof_pair"
+      ],
+      "title": "Pruned",
+      "type": "object"
+    },
+    "Route": {
+      "additionalProperties": false,
+      "properties": {
+        "src": {
+          "pattern": "^bb_[0-9]+$",
+          "title": "Src",
+          "type": "string"
+        },
+        "dst": {
+          "pattern": "^bb_[0-9]+$",
+          "title": "Dst",
+          "type": "string"
+        },
+        "sense": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Sense"
+        },
+        "external": {
+          "title": "External",
+          "type": "boolean"
+        },
+        "predicate": {
+          "pattern": "^p_[0-9]+(_[TF])?$",
+          "title": "Predicate",
+          "type": "string"
+        }
+      },
+      "required": [
+        "src",
+        "dst",
+        "sense",
+        "external",
+        "predicate"
+      ],
+      "title": "Route",
+      "type": "object"
+    },
+    "Split": {
+      "additionalProperties": false,
+      "properties": {
+        "join_bb": {
+          "pattern": "^bb_[0-9]+$",
+          "title": "Join Bb",
+          "type": "string"
+        },
+        "fast_pred": {
+          "pattern": "^bb_[0-9]+$",
+          "title": "Fast Pred",
+          "type": "string"
+        },
+        "clone": {
+          "$ref": "#/$defs/Clone"
+        },
+        "fsv_delta": {
+          "title": "Fsv Delta",
+          "type": "number"
+        }
+      },
+      "required": [
+        "join_bb",
+        "fast_pred",
+        "clone",
+        "fsv_delta"
+      ],
+      "title": "Split",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": "1.0",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "design_id": {
+      "title": "Design Id",
+      "type": "string"
+    },
+    "cdfg_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Cdfg Sha256",
+      "type": "string"
+    },
+    "hyperblocks": {
+      "items": {
+        "$ref": "#/$defs/Hyperblock"
+      },
+      "title": "Hyperblocks",
+      "type": "array"
+    },
+    "gate1_report": {
+      "$ref": "#/$defs/GateReport"
+    }
+  },
+  "required": [
+    "schema_version",
+    "design_id",
+    "cdfg_sha256",
+    "hyperblocks",
+    "gate1_report"
+  ],
+  "title": "Hyperblocks",
+  "type": "object"
+}

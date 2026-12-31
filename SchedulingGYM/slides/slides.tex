@@ -1,0 +1,52 @@
+\documentclass[aspectratio=169,10pt]{beamer}
+\usetheme{default}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{helvet}
+\usepackage{pifont}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,calc,positioning}
+\usefonttheme{professionalfonts}
+\renewcommand{\familydefault}{\sfdefault}
+\setbeamertemplate{navigation symbols}{}
+\setbeamertemplate{headline}{}
+\setbeamertemplate{footline}{}
+\setbeamertemplate{frametitle}{}
+\setbeamercolor{background canvas}{bg=white}
+
+\definecolor{Ink}{HTML}{1F2937}
+\definecolor{Navy}{HTML}{1E3A5F}
+\definecolor{NavyFill}{HTML}{EFF6FF}
+\definecolor{Teal}{HTML}{0F766E}
+\definecolor{TealFill}{HTML}{F0FDFA}
+\definecolor{Amber}{HTML}{B45309}
+\definecolor{AmberFill}{HTML}{FFFBEB}
+\definecolor{Brick}{HTML}{9B2C2C}
+\definecolor{BrickFill}{HTML}{FEF2F2}
+\definecolor{Muted}{HTML}{6B7280}
+\definecolor{MutedFill}{HTML}{F9FAFB}
+\colorlet{Hairline}{Muted!38}
+\setbeamercolor{normal text}{fg=Ink,bg=white}
+\setbeamercolor{structure}{fg=Navy}
+\hypersetup{hidelinks,pdftitle={SchedulingGYM - Phase 1: Front-End IR and Hyperblock Pipeline}}
+\newcommand{\sizept}[1]{\fontsize{#1}{\dimexpr#1pt+1.5pt\relax}\selectfont}
+\newenvironment{reviewcanvas}[1]{%
+  \begin{tikzpicture}[remember picture,overlay,x=1mm,y=-1mm,
+    shift={(current page.north west)},line cap=round,line join=round,
+    every node/.style={inner sep=0pt,outer sep=0pt,text=Ink,font=\sffamily}]
+  \node[anchor=west,font=\sizept{13.55}\bfseries] at (5.8,7.15) {#1};
+  \draw[Muted!65,line width=.4pt] (5.88,13.05) -- (154.12,13.05);
+  \node[anchor=east,text=Muted,font=\sizept{6.5}] at (154.2,86.15) {1 / 1};
+}{\end{tikzpicture}}
+\tikzset{
+  panel/.style={draw=#1!65,line width=.5pt,rounded corners=1.15mm},
+  flow/.style={draw=#1,line width=.62pt,-{Stealth[length=1.24mm,width=1.14mm]}},
+  tag/.style={text=#1,draw=#1!58,rounded corners=.65mm,line width=.36pt,
+    inner xsep=1.15mm,inner ysep=1.17mm,font=\sizept{5.35}\bfseries},
+  itemtext/.style={anchor=base west,font=\sizept{5.82}},
+  stage/.style={font=\sizept{6.5}\bfseries,text=#1},
+  detail/.style={font=\sizept{5.25},text=#1}
+}
+\begin{document}
+\input{sections/01_phase1_ir_and_hyperblock}
+\end{document}

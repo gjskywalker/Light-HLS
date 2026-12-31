@@ -1,0 +1,856 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "Applied": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "enum": [
+            "array_partition",
+            "loop_unroll",
+            "interface"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "mem_id": {
+          "anyOf": [
+            {
+              "pattern": "^mem_[0-9]+$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Mem Id"
+        },
+        "loop_id": {
+          "anyOf": [
+            {
+              "pattern": "^loop_[0-9]+$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Loop Id"
+        },
+        "factor": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Factor"
+        },
+        "dim": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Dim"
+        },
+        "mode": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Mode"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "title": "Applied",
+      "type": "object"
+    },
+    "BasicBlock": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "pattern": "^bb_[0-9]+$",
+          "title": "Id",
+          "type": "string"
+        },
+        "orig_label": {
+          "title": "Orig Label",
+          "type": "string"
+        },
+        "op_ids": {
+          "items": {
+            "pattern": "^op_[0-9]+$",
+            "type": "string"
+          },
+          "title": "Op Ids",
+          "type": "array"
+        },
+        "preds": {
+          "items": {
+            "pattern": "^bb_[0-9]+$",
+            "type": "string"
+          },
+          "title": "Preds",
+          "type": "array"
+        },
+        "succs": {
+          "items": {
+            "pattern": "^bb_[0-9]+$",
+            "type": "string"
+          },
+          "title": "Succs",
+          "type": "array"
+        },
+        "dom_parent": {
+          "anyOf": [
+            {
+              "pattern": "^bb_[0-9]+$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Dom Parent"
+        },
+        "hazards": {
+          "$ref": "#/$defs/Hazards"
+        },
+        "exec_freq": {
+          "minimum": 0,
+          "title": "Exec Freq",
+          "type": "number"
+        }
+      },
+      "required": [
+        "id",
+        "orig_label",
+        "op_ids",
+        "preds",
+        "succs",
+        "dom_parent",
+        "hazards",
+        "exec_freq"
+      ],
+      "title": "BasicBlock",
+      "type": "object"
+    },
+    "CFG": {
+      "additionalProperties": false,
+      "properties": {
+        "entry_bb": {
+          "pattern": "^bb_[0-9]+$",
+          "title": "Entry Bb",
+          "type": "string"
+        },
+        "exit_bbs": {
+          "items": {
+            "pattern": "^bb_[0-9]+$",
+            "type": "string"
+          },
+          "title": "Exit Bbs",
+          "type": "array"
+        },
+        "basic_blocks": {
+          "items": {
+            "$ref": "#/$defs/BasicBlock"
+          },
+          "title": "Basic Blocks",
+          "type": "array"
+        },
+        "control_edges": {
+          "items": {
+            "$ref": "#/$defs/ControlEdge"
+          },
+          "title": "Control Edges",
+          "type": "array"
+        }
+      },
+      "required": [
+        "entry_bb",
+        "exit_bbs",
+        "basic_blocks",
+        "control_edges"
+      ],
+      "title": "CFG",
+      "type": "object"
+    },
+    "ControlEdge": {
+      "additionalProperties": false,
+      "properties": {
+        "src": {
+          "pattern": "^bb_[0-9]+$",
+          "title": "Src",
+          "type": "string"
+        },
+        "dst": {
+          "pattern": "^bb_[0-9]+$",
+          "title": "Dst",
+          "type": "string"
+        },
+        "cond_op_id": {
+          "anyOf": [
+            {
+              "pattern": "^op_[0-9]+$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Cond Op Id"
+        },
+        "branch_sense": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Branch Sense"
+        },
+        "prob": {
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Prob",
+          "type": "number"
+        }
+      },
+      "required": [
+        "src",
+        "dst",
+        "cond_op_id",
+        "branch_sense",
+        "prob"
+      ],
+      "title": "ControlEdge",
+      "type": "object"
+    },
+    "Edge": {
+      "additionalProperties": false,
+      "properties": {
+        "src": {
+          "pattern": "^op_[0-9]+$",
+          "title": "Src",
+          "type": "string"
+        },
+        "dst": {
+          "pattern": "^op_[0-9]+$",
+          "title": "Dst",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "SSA_RAW",
+            "MEM_RAW",
+            "MEM_WAR",
+            "MEM_WAW",
+            "REG_WAW",
+            "CTRL"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "distance": {
+          "minimum": 0,
+          "title": "Distance",
+          "type": "integer"
+        },
+        "may_alias": {
+          "title": "May Alias",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "src",
+        "dst",
+        "kind",
+        "distance",
+        "may_alias"
+      ],
+      "title": "Edge",
+      "type": "object"
+    },
+    "Hazards": {
+      "additionalProperties": false,
+      "properties": {
+        "has_call": {
+          "title": "Has Call",
+          "type": "boolean"
+        },
+        "has_unresolved_mem": {
+          "title": "Has Unresolved Mem",
+          "type": "boolean"
+        },
+        "has_side_effect": {
+          "title": "Has Side Effect",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "has_call",
+        "has_unresolved_mem",
+        "has_side_effect"
+      ],
+      "title": "Hazards",
+      "type": "object"
+    },
+    "Incoming": {
+      "additionalProperties": false,
+      "properties": {
+        "bb": {
+          "pattern": "^bb_[0-9]+$",
+          "title": "Bb",
+          "type": "string"
+        },
+        "value": {
+          "pattern": "^(op_[0-9]+|arg_[0-9]+|const:.+)$",
+          "title": "Value",
+          "type": "string"
+        }
+      },
+      "required": [
+        "bb",
+        "value"
+      ],
+      "title": "Incoming",
+      "type": "object"
+    },
+    "Limit": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "enum": [
+            "latency",
+            "resource_limit"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "parameters": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Parameters",
+          "type": "object"
+        },
+        "loop_id": {
+          "anyOf": [
+            {
+              "pattern": "^loop_[0-9]+$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Loop Id"
+        }
+      },
+      "required": [
+        "kind",
+        "parameters"
+      ],
+      "title": "Limit",
+      "type": "object"
+    },
+    "Loop": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "pattern": "^loop_[0-9]+$",
+          "title": "Id",
+          "type": "string"
+        },
+        "header_bb": {
+          "pattern": "^bb_[0-9]+$",
+          "title": "Header Bb",
+          "type": "string"
+        },
+        "body_bbs": {
+          "items": {
+            "pattern": "^bb_[0-9]+$",
+            "type": "string"
+          },
+          "title": "Body Bbs",
+          "type": "array"
+        },
+        "latch_bbs": {
+          "items": {
+            "pattern": "^bb_[0-9]+$",
+            "type": "string"
+          },
+          "title": "Latch Bbs",
+          "type": "array"
+        },
+        "exiting_bbs": {
+          "items": {
+            "pattern": "^bb_[0-9]+$",
+            "type": "string"
+          },
+          "title": "Exiting Bbs",
+          "type": "array"
+        },
+        "parent_loop": {
+          "anyOf": [
+            {
+              "pattern": "^loop_[0-9]+$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Parent Loop"
+        },
+        "trip_count_est": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Trip Count Est"
+        },
+        "carried_dep_edges": {
+          "items": {
+            "$ref": "#/$defs/Edge"
+          },
+          "title": "Carried Dep Edges",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "header_bb",
+        "body_bbs",
+        "latch_bbs",
+        "exiting_bbs",
+        "parent_loop",
+        "trip_count_est"
+      ],
+      "title": "Loop",
+      "type": "object"
+    },
+    "Memory": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "pattern": "^mem_[0-9]+$",
+          "title": "Id",
+          "type": "string"
+        },
+        "name_anon": {
+          "pattern": "^mem_[0-9]+$",
+          "title": "Name Anon",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "arg_ram",
+            "local_ram",
+            "rom",
+            "external"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "read_ports": {
+          "minimum": 0,
+          "title": "Read Ports",
+          "type": "integer"
+        },
+        "write_ports": {
+          "minimum": 0,
+          "title": "Write Ports",
+          "type": "integer"
+        },
+        "partition": {
+          "$ref": "#/$defs/Partition"
+        }
+      },
+      "required": [
+        "id",
+        "name_anon",
+        "kind",
+        "read_ports",
+        "write_ports",
+        "partition"
+      ],
+      "title": "Memory",
+      "type": "object"
+    },
+    "Operation": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "pattern": "^op_[0-9]+$",
+          "title": "Id",
+          "type": "string"
+        },
+        "bb": {
+          "pattern": "^bb_[0-9]+$",
+          "title": "Bb",
+          "type": "string"
+        },
+        "opcode": {
+          "title": "Opcode",
+          "type": "string"
+        },
+        "bitwidth": {
+          "minimum": 0,
+          "title": "Bitwidth",
+          "type": "integer"
+        },
+        "fu_type": {
+          "title": "Fu Type",
+          "type": "string"
+        },
+        "inputs": {
+          "items": {
+            "pattern": "^(op_[0-9]+|arg_[0-9]+|const:.+)$",
+            "type": "string"
+          },
+          "title": "Inputs",
+          "type": "array"
+        },
+        "output": {
+          "anyOf": [
+            {
+              "pattern": "^op_[0-9]+$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Output"
+        },
+        "is_phi": {
+          "title": "Is Phi",
+          "type": "boolean"
+        },
+        "phi_incoming": {
+          "items": {
+            "$ref": "#/$defs/Incoming"
+          },
+          "title": "Phi Incoming",
+          "type": "array"
+        },
+        "side_effect": {
+          "enum": [
+            "none",
+            "load",
+            "store",
+            "call",
+            "branch",
+            "ret"
+          ],
+          "title": "Side Effect",
+          "type": "string"
+        },
+        "mem_id": {
+          "anyOf": [
+            {
+              "pattern": "^mem_[0-9]+$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Mem Id"
+        },
+        "bank_id": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Bank Id"
+        },
+        "comparison": {
+          "title": "Comparison",
+          "type": "string"
+        },
+        "plain": {
+          "title": "Plain",
+          "type": "boolean"
+        },
+        "volatile": {
+          "title": "Volatile",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "bb",
+        "opcode",
+        "bitwidth",
+        "fu_type",
+        "inputs",
+        "output",
+        "is_phi",
+        "phi_incoming",
+        "side_effect",
+        "mem_id",
+        "bank_id",
+        "comparison",
+        "plain",
+        "volatile"
+      ],
+      "title": "Operation",
+      "type": "object"
+    },
+    "Partition": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "enum": [
+            "none",
+            "complete",
+            "cyclic",
+            "block"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "dim": {
+          "minimum": 0,
+          "title": "Dim",
+          "type": "integer"
+        },
+        "factor": {
+          "exclusiveMinimum": 0,
+          "title": "Factor",
+          "type": "integer"
+        },
+        "banks": {
+          "exclusiveMinimum": 0,
+          "title": "Banks",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "kind",
+        "dim",
+        "factor",
+        "banks"
+      ],
+      "title": "Partition",
+      "type": "object"
+    },
+    "Pipeline": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "loop_pipeline",
+          "title": "Kind",
+          "type": "string"
+        },
+        "loop_id": {
+          "pattern": "^loop_[0-9]+$",
+          "title": "Loop Id",
+          "type": "string"
+        },
+        "target_ii": {
+          "exclusiveMinimum": 0,
+          "title": "Target Ii",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "kind",
+        "loop_id",
+        "target_ii"
+      ],
+      "title": "Pipeline",
+      "type": "object"
+    },
+    "Pragmas": {
+      "additionalProperties": false,
+      "properties": {
+        "applied": {
+          "items": {
+            "$ref": "#/$defs/Applied"
+          },
+          "title": "Applied",
+          "type": "array"
+        },
+        "constraints": {
+          "items": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Pipeline"
+              },
+              {
+                "$ref": "#/$defs/Limit"
+              }
+            ]
+          },
+          "title": "Constraints",
+          "type": "array"
+        }
+      },
+      "required": [
+        "applied",
+        "constraints"
+      ],
+      "title": "Pragmas",
+      "type": "object"
+    },
+    "Profile": {
+      "additionalProperties": false,
+      "properties": {
+        "source": {
+          "enum": [
+            "dynamic",
+            "static_est"
+          ],
+          "title": "Source",
+          "type": "string"
+        },
+        "bb_counts": {
+          "patternProperties": {
+            "^bb_[0-9]+$": {
+              "minimum": 0,
+              "type": "number"
+            }
+          },
+          "title": "Bb Counts",
+          "type": "object",
+          "additionalProperties": false
+        },
+        "edge_probs": {
+          "additionalProperties": {
+            "maximum": 1,
+            "minimum": 0,
+            "type": "number"
+          },
+          "title": "Edge Probs",
+          "type": "object"
+        },
+        "tool_note": {
+          "title": "Tool Note",
+          "type": "string"
+        }
+      },
+      "required": [
+        "source",
+        "bb_counts",
+        "edge_probs",
+        "tool_note"
+      ],
+      "title": "Profile",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": "1.0",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "design_id": {
+      "title": "Design Id",
+      "type": "string"
+    },
+    "top_function": {
+      "title": "Top Function",
+      "type": "string"
+    },
+    "canonical_ir_ref": {
+      "const": "canonical.ll",
+      "title": "Canonical Ir Ref",
+      "type": "string"
+    },
+    "canonical_ir_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Canonical Ir Sha256",
+      "type": "string"
+    },
+    "cfg": {
+      "$ref": "#/$defs/CFG"
+    },
+    "ops": {
+      "items": {
+        "$ref": "#/$defs/Operation"
+      },
+      "title": "Ops",
+      "type": "array"
+    },
+    "dep_edges": {
+      "items": {
+        "$ref": "#/$defs/Edge"
+      },
+      "title": "Dep Edges",
+      "type": "array"
+    },
+    "loops": {
+      "items": {
+        "$ref": "#/$defs/Loop"
+      },
+      "title": "Loops",
+      "type": "array"
+    },
+    "memories": {
+      "items": {
+        "$ref": "#/$defs/Memory"
+      },
+      "title": "Memories",
+      "type": "array"
+    },
+    "pragmas": {
+      "$ref": "#/$defs/Pragmas"
+    },
+    "profile": {
+      "$ref": "#/$defs/Profile"
+    }
+  },
+  "required": [
+    "schema_version",
+    "design_id",
+    "top_function",
+    "canonical_ir_ref",
+    "canonical_ir_sha256",
+    "cfg",
+    "ops",
+    "dep_edges",
+    "loops",
+    "memories",
+    "pragmas",
+    "profile"
+  ],
+  "title": "CDFG",
+  "type": "object"
+}

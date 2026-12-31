@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "scheduling-gym"
+version = "0.1.0"
+requires-python = ">=3.11"
+dependencies = ["pydantic>=2.10,<3"]
+
+[project.optional-dependencies]
+test = ["pytest>=7", "jsonschema>=4.18"]
+slides = ["PyMuPDF>=1.24", "shapely>=2"]
+
+[project.scripts]
+scheduling-gym = "cli:main"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+py-modules = ["cli"]
+packages = ["ir", "frontend", "hyperblock_opt", "llm", "stage1_eval"]
+
+[tool.setuptools.package-data]
+"frontend" = ["*.cpp"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+addopts = "-p no:cacheprovider"
+
+[tool.ruff]
+line-length = 100

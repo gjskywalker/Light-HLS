@@ -1,0 +1,134 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "Cost": {
+      "additionalProperties": false,
+      "properties": {
+        "delay_ns": {
+          "minimum": 0,
+          "title": "Delay Ns",
+          "type": "number"
+        },
+        "latency_cycles": {
+          "minimum": 0,
+          "title": "Latency Cycles",
+          "type": "integer"
+        },
+        "lut": {
+          "minimum": 0,
+          "title": "Lut",
+          "type": "integer"
+        },
+        "ff": {
+          "minimum": 0,
+          "title": "Ff",
+          "type": "integer"
+        },
+        "dsp": {
+          "minimum": 0,
+          "title": "Dsp",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "delay_ns",
+        "latency_cycles",
+        "lut",
+        "ff",
+        "dsp"
+      ],
+      "title": "Cost",
+      "type": "object"
+    },
+    "MuxModel": {
+      "additionalProperties": false,
+      "properties": {
+        "per_fanin_ns": {
+          "minimum": 0,
+          "title": "Per Fanin Ns",
+          "type": "number"
+        }
+      },
+      "required": [
+        "per_fanin_ns"
+      ],
+      "title": "MuxModel",
+      "type": "object"
+    },
+    "Ports": {
+      "additionalProperties": false,
+      "properties": {
+        "read_ports": {
+          "exclusiveMinimum": 0,
+          "title": "Read Ports",
+          "type": "integer"
+        },
+        "write_ports": {
+          "exclusiveMinimum": 0,
+          "title": "Write Ports",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "read_ports",
+        "write_ports"
+      ],
+      "title": "Ports",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": "1.0",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "board": {
+      "title": "Board",
+      "type": "string"
+    },
+    "part": {
+      "title": "Part",
+      "type": "string"
+    },
+    "clock_period_ns": {
+      "exclusiveMinimum": 0,
+      "title": "Clock Period Ns",
+      "type": "number"
+    },
+    "target_freq_mhz": {
+      "exclusiveMinimum": 0,
+      "title": "Target Freq Mhz",
+      "type": "number"
+    },
+    "operators": {
+      "patternProperties": {
+        "^[a-z][a-z0-9_]*:[0-9]+$": {
+          "$ref": "#/$defs/Cost"
+        }
+      },
+      "title": "Operators",
+      "type": "object",
+      "additionalProperties": false
+    },
+    "mux_delay_model": {
+      "$ref": "#/$defs/MuxModel"
+    },
+    "default_ports": {
+      "$ref": "#/$defs/Ports"
+    }
+  },
+  "required": [
+    "schema_version",
+    "board",
+    "part",
+    "clock_period_ns",
+    "target_freq_mhz",
+    "operators",
+    "mux_delay_model",
+    "default_ports"
+  ],
+  "title": "Device",
+  "type": "object"
+}

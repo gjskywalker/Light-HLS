@@ -1,0 +1,70 @@
+\newcommand{\ircard}[3]{%
+  \draw[panel=#1] (0,0) rectangle (73,21.95);
+  \draw[#1,line width=1.7pt] (1.85,1.9) -- (1.85,5.05);
+  \node[anchor=west,font=\ttfamily\bfseries\sizept{8.5},text=#1] at (3.55,3.48) {#2};
+  \node[anchor=east,tag=#1] at (71.25,3.48) {#3};
+  \draw[Hairline,line width=.34pt] (1.85,6.9) -- (71.15,6.9);}
+\newcommand{\lineitem}[2]{\node[itemtext] at (1.95,#1) {#2};}
+\newcommand{\field}[2]{\textcolor{#1}{\textbf{#2}}\hspace{.9mm}}
+\begin{frame}[plain]
+\begin{reviewcanvas}{SchedulingGYM --- Phase 1: Front-End IR \& Hyperblock Pipeline}
+  % Top row follows the data in file order.
+  \foreach \a/\b/\c in {5.8/25/Navy,28.8/56.2/Navy,60/81.5/Muted,
+                           85.3/129.2/Teal,133/154.2/Teal}
+    \draw[panel=\c] (\a,15.15) rectangle (\b,27.45);
+  \foreach \x in {25.6,56.8,82.1,129.8}
+    \draw[flow=Navy] (\x,21.3) -- ++(2.6,0);
+  \node[stage=Navy] at (15.4,18.05) {HLS Design};
+  \node[detail=Ink] at (15.4,21.6) {C/C++ + Pragmas};
+  \node[detail=Muted] at (15.4,24.7) {(+ C Driver)};
+  \node[stage=Navy] at (42.5,18.05) {LLVM 18 Front-End};
+  \node[detail=Ink] at (42.5,21.6) {LW-HLS + PGO Profiler};
+  \node[detail=Amber] at (42.5,24.7) {+ HLS\_Data\_Lib};
+  \foreach \yy/\file/\clr in {18.05/canonical.ll/Muted,21.3/cdfg.json/Navy,24.55/device.json/Amber}
+    \node[font=\ttfamily\bfseries\sizept{5.9},text=\clr] at (70.75,\yy) {\file};
+  \node[stage=Teal] at (107.25,18.05) {Vericert (PLDI '24) Baseline};
+  \node[font=\sizept{4.9}] at (107.25,21.6)
+    {CondElim $\to$ $3\times$ IfConv ($\leq 50$ ops) $\to$ DeadBlocks};
+  \node[detail=Teal] at (107.25,24.7) {PHG + predicate-aware WAW pruning};
+  \node[stage=Teal] at (143.6,17.85) {Gate I Verifier};
+  \node[font=\sizept{5.65}\ttfamily\bfseries,text=Teal] at (143.6,24.42) {hyperblock.json};
+  \draw[flow=Teal] (143.6,20.18) -- (143.6,22.03);
+
+  \node[anchor=west,font=\sizept{5.85}] at (5.8,30.57)
+    {\field{Navy}{Pragma boundary} Front-end applies unroll / array\_partition (\texttt{pragmas.applied})
+    \qquad \field{Brick}{Preserved} loop\_pipeline (II) in \texttt{pragmas.constraints}};
+  \node[anchor=west,font=\sizept{5.85}] at (5.8,34.02)
+    {\field{Muted}{Host only} \texttt{canonical.ll}
+    \qquad \field{Teal}{Shared contracts} \texttt{cdfg.json} + \texttt{device.json} + \texttt{hyperblock.json}
+    \enspace $\cdot$ \enspace Universal, backend-agnostic JSON IR};
+
+  \begin{scope}[shift={(5.8,36.95)}]
+    \ircard{Muted}{canonical.ll}{Host Truth Anchor}
+    \lineitem{10.45}{\field{Navy}{LLVM 18 SSA} Post-unroll and post-partition kernel IR}
+    \lineitem{14.83}{\field{Navy}{Identity} Deterministic \texttt{!sg.bb} and \texttt{!sg.op} IDs match \texttt{cdfg.json} 1-to-1}
+    \lineitem{19.21}{\field{Navy}{Semantics} Lossless basis for equivalence checks and future RTL lowering}
+  \end{scope}
+  \begin{scope}[shift={(81.2,36.95)}]
+    \ircard{Navy}{cdfg.json}{Front-End CDFG + Pragmas}
+    \lineitem{10.1}{\field{Navy}{cfg} BBs, dominators and hazards (calls / unresolved memory)}
+    \lineitem{13.42}{\sizept{5.26}\field{Navy}{ops \& dep\_edges} SSA RAW, MEM RAW/WAR/WAW, CTRL, distance, may\_alias}
+    \lineitem{16.74}{\field{Navy}{loops \& memories} Loop tree, trip counts, partitioned banks and ports}
+    \lineitem{20.06}{\field{Navy}{pragmas \& profile} Applied vs. constraints (II), PGO counts or \texttt{static\_est}}
+  \end{scope}
+  \begin{scope}[shift={(5.8,60.65)}]
+    \ircard{Amber}{device.json}{Decoupled HW Cost Lib}
+    \lineitem{10.45}{\field{Amber}{Target} FPGA board / part (u250 or artix7) and clock period $T_{\mathrm{clk}}$}
+    \lineitem{14.83}{\field{Amber}{Operators} Delay (ns), latency (cycles), LUT/FF/DSP per (fu\_type, bitwidth)}
+    \lineitem{19.21}{\field{Amber}{Interconnect} MUX steering delay by fan-in and default memory ports}
+  \end{scope}
+  \begin{scope}[shift={(81.2,60.65)}]
+    \ircard{Teal}{hyperblock.json}{Shared Stage I Contract}
+    \lineitem{10.1}{\field{Teal}{Vericert} Reachable blocks, tail copies and predicated exits}
+    \lineitem{13.42}{\field{Teal}{Evidence} Guarded ops, PHG ($p_i \perp p_j$) and proof for each pruned WAW}
+    \lineitem{16.74}{\field{Teal}{Stage I AI extensions} Loop peeling / split / promote / merge}
+    \lineitem{20.06}{\field{Teal}{Gate I} Recheck routes, reaching values, rewrites and DAG edges}
+  \end{scope}
+  \node[anchor=west,text=Muted,font=\sizept{5.85}] at (5.8,86.15)
+    {SchedulingGYM Phase 1 \textperiodcentered{} Universal JSON Schemas (+ forward-compatible schedule.schema.json for Phase 2)};
+\end{reviewcanvas}
+\end{frame}
