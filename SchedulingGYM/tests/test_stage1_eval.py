@@ -80,7 +80,7 @@ def _fixture(path: Path, name: str) -> Path:
         "1.0",
         name,
         "private_top",
-        "canonical.ll",
+        "annotated_input_ir.ll",
         "1" * 64,
         CFG("bb_0", ["bb_0"], [block], []),
         [op],

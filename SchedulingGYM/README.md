@@ -56,7 +56,7 @@ python -m cli eval-stage1 \
 
 | 文件 | 内容与使用者 |
 | --- | --- |
-| `canonical.ll` | 宿主保留的 LLVM 18 模块。顶层每条非调试指令有 `!sg.op`，每个块的终结指令另有 `!sg.bb`。原始调试记录保留，临时目录归一化。 |
+| `annotated_input_ir.ll` | 宿主保留的 LLVM 18 模块。顶层每条非调试指令有 `!sg.op`，每个块的终结指令另有 `!sg.bb`。原始调试记录保留，临时目录归一化。 |
 | `cdfg.json` | CFG、直接支配关系、SSA 与存储依赖、循环树、存储分区、指令与频率。用 SHA-256 关联 LLVM 文件。 |
 | `device.json` | 板卡、器件、时钟与算子代价。键为 `fu_type:bitwidth`，宽度 0 代表宽度无关。 |
 | `hyperblock.json` | 源 CDFG 字节哈希、块实例、出口、谓词、操作、DAG、优化记录和 Gate I 报告。 |

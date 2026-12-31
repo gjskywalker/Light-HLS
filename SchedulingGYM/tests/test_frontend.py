@@ -8,11 +8,11 @@ from frontend.pipeline import frontend
 from ir.validation import digest
 
 
-def test_canonical_and_loop_analysis(dynamic):
+def test_annotated_input_ir_and_loop_analysis(dynamic):
     g, d, path = dynamic
-    ir = path / "canonical.ll"
+    ir = path / "annotated_input_ir.ll"
     subprocess.run(["/usr/local/bin/llvm-as", ir, "-o", path / "verified.bc"], check=True)
-    assert digest(ir.read_bytes()) == g.canonical_ir_sha256
+    assert digest(ir.read_bytes()) == g.annotated_input_ir_sha256
     ll = ir.read_text()
     assert "llvm.dbg.value" in ll and "sg.op" in ll
     ids = dict(re.findall(r'!(\d+) = !\{!"(\w+)"\}', ll))
@@ -71,8 +71,10 @@ def test_static_reproducible(dynamic, tmp_path):
     g, _, path = dynamic
     other, _ = frontend(NESTED, "f", tmp_path)
     assert other.profile.source == "static_est"
-    assert g.canonical_ir_sha256 == other.canonical_ir_sha256
-    assert (tmp_path / "canonical.ll").read_bytes() == (path / "canonical.ll").read_bytes()
+    assert g.annotated_input_ir_sha256 == other.annotated_input_ir_sha256
+    assert (tmp_path / "annotated_input_ir.ll").read_bytes() == (
+        path / "annotated_input_ir.ll"
+    ).read_bytes()
     assert other.profile.bb_counts["bb_4"] == 4950
 
 

@@ -37,12 +37,12 @@ def _adapter() -> Path:
 
 
 def parse(
-    ir: Path, top: str, canonical: Path
+    ir: Path, top: str, annotated_ir: Path
 ) -> tuple[CFG, list[Operation], list[Loop], dict[str, str], dict[str, int]]:
-    raw = json.loads(subprocess.check_output([_adapter(), ir, top, canonical], timeout=90))
+    raw = json.loads(subprocess.check_output([_adapter(), ir, top, annotated_ir], timeout=90))
     # Strip the ephemeral working directory, retaining all debug locations.
-    records = canonical.read_text().splitlines(keepends=True)
-    canonical.write_text(
+    records = annotated_ir.read_text().splitlines(keepends=True)
+    annotated_ir.write_text(
         "".join(
             record.replace(str(ir.parent), ".")
             if record.startswith("; ModuleID") or " = !DIFile(" in record

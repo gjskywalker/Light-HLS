@@ -789,14 +789,14 @@
       "title": "Top Function",
       "type": "string"
     },
-    "canonical_ir_ref": {
-      "const": "canonical.ll",
-      "title": "Canonical Ir Ref",
+    "annotated_input_ir_ref": {
+      "const": "annotated_input_ir.ll",
+      "title": "Annotated Input Ir Ref",
       "type": "string"
     },
-    "canonical_ir_sha256": {
+    "annotated_input_ir_sha256": {
       "pattern": "^[0-9a-f]{64}$",
-      "title": "Canonical Ir Sha256",
+      "title": "Annotated Input Ir Sha256",
       "type": "string"
     },
     "cfg": {
@@ -841,8 +841,8 @@
     "schema_version",
     "design_id",
     "top_function",
-    "canonical_ir_ref",
-    "canonical_ir_sha256",
+    "annotated_input_ir_ref",
+    "annotated_input_ir_sha256",
     "cfg",
     "ops",
     "dep_edges",

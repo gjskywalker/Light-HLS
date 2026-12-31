@@ -48,7 +48,7 @@ def test_phase1_cli(tmp_path, source, top, extra, profile):
     assert run.returncode == 0, run.stderr + run.stdout
     assert json.loads(run.stdout)["passed"]
     assert {p.name for p in tmp_path.iterdir()} == {
-        "canonical.ll",
+        "annotated_input_ir.ll",
         "cdfg.json",
         "device.json",
         "hyperblock.json",

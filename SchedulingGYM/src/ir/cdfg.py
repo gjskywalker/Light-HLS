@@ -151,8 +151,8 @@ class CDFG(Record):
     schema_version: Version
     design_id: str
     top_function: str
-    canonical_ir_ref: Literal["canonical.ll"]
-    canonical_ir_sha256: Digest
+    annotated_input_ir_ref: Literal["annotated_input_ir.ll"]
+    annotated_input_ir_sha256: Digest
     cfg: CFG
     ops: list[Operation]
     dep_edges: list[Edge]

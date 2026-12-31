@@ -35,9 +35,9 @@ def partition(tmp_path_factory):
 @pytest.fixture
 def parse_graph(tmp_path):
     def make(text: str) -> CDFG:
-        ir, canonical = tmp_path / "input.ll", tmp_path / "canonical.ll"
+        ir, annotated_ir = tmp_path / "input.ll", tmp_path / "annotated_input_ir.ll"
         ir.write_text(text)
-        cfg, ops, loops, roots, lines = parse(ir, "kernel", canonical)
+        cfg, ops, loops, roots, lines = parse(ir, "kernel", annotated_ir)
         memories = [
             Memory(f"mem_{i}", f"mem_{i}", "arg_ram", 1, 1, Partition("none", 0, 1, 1))
             for i in range(len(roots))
@@ -46,8 +46,8 @@ def parse_graph(tmp_path):
             "1.0",
             "fixture",
             "kernel",
-            canonical.name,
-            digest(canonical.read_bytes()),
+            annotated_ir.name,
+            digest(annotated_ir.read_bytes()),
             cfg,
             ops,
             [],

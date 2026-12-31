@@ -26,14 +26,14 @@ def frontend(
     with TemporaryDirectory(dir=output) as workdir:
         work = Path(workdir)
         reports = light_hls_bridge.extract(source, top, board, mhz, work)
-        canonical = work / "canonical.ll"
-        cfg, ops, loops, roots, lines = llvm_ir_parser.parse(reports.ir, top, canonical)
-        sha = digest(canonical.read_bytes())
+        annotated_ir = work / "annotated_input_ir.ll"
+        cfg, ops, loops, roots, lines = llvm_ir_parser.parse(reports.ir, top, annotated_ir)
+        sha = digest(annotated_ir.read_bytes())
         graph = CDFG(
             "1.0",
             "design_" + sha[:16],
             top,
-            canonical.name,
+            annotated_ir.name,
             sha,
             cfg,
             ops,
@@ -49,6 +49,6 @@ def frontend(
         graph.profile = profiler.estimate(graph, lines, coverage)
         for name, obj in (("cdfg", graph), ("device", device)):
             (work / f"{name}.json").write_bytes(serialize(obj))
-        for name in ("canonical.ll", "cdfg.json", "device.json"):
+        for name in ("annotated_input_ir.ll", "cdfg.json", "device.json"):
             (work / name).replace(output / name)
     return graph, device
