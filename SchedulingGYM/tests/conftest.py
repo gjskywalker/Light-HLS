@@ -37,7 +37,7 @@ def parse_graph(tmp_path):
     def make(text: str) -> CDFG:
         ir, annotated_ir = tmp_path / "input.ll", tmp_path / "annotated_input_ir.ll"
         ir.write_text(text)
-        cfg, ops, loops, roots, lines = parse(ir, "kernel", annotated_ir)
+        cfg, ops, loops, roots, lines, accesses = parse(ir, "kernel", annotated_ir)
         memories = [
             Memory(f"mem_{i}", f"mem_{i}", "arg_ram", 1, 1, Partition("none", 0, 1, 1))
             for i in range(len(roots))
@@ -56,8 +56,8 @@ def parse_graph(tmp_path):
             Pragmas([], []),
             Profile("static_est", {}, {}, ""),
         )
-        resolve_addresses(g, {r: m.id for r, m in zip(roots, memories)}, {}, {})
-        analyze(g)
+        resolve_addresses(g, {r: m.id for r, m in zip(roots, memories)}, {}, {}, accesses=accesses)
+        analyze(g, accesses)
         g.profile = estimate(g, lines, None)
         return g
 

@@ -71,7 +71,7 @@ python -m cli eval-stage1 \
 - `frontend/light_hls_bridge.py` 在独立临时目录调用预编译的 `Light_HLS/Tests/Light_HLS_Top/build/Light_HLS_Top`，设置 `HI_HLS_LIB_PATH` 并使用 `--synthesis disable`。只读取其 LLVM、有效配置、指令和存储元数据。
 - `frontend/extract.cpp` 是 LLVM 原生读取适配器。首次执行经 g++ 和 `/usr/local/bin/llvm-config` 编译，缓存到 `runs/scheduling_gym/cache`。IRReader 解析 SSA，DominatorTree、LoopInfo 与 ScalarEvolution 给出支配树、自然循环及可证明的迭代次数。当前支持可规约控制流及 `br`、`ret` 终结指令。对不支持的终结指令显式报错。
 - 前端执行 `loop_unroll` 和 `array_partition`，与接口信息一起写入 `pragmas.applied`。流水线目标、延迟与资源限制放在 `pragmas.constraints`。循环优先按报告中的头块匹配，缺失时使用标签序号。完全消失的展开循环可没有残余循环 ID。
-- 沿指针转换、地址运算与 PHI 做基址集合的不动点传播。把不同硬件存储对象或确定不同的 bank 视为独立。动态 bank 未定时 `bank_id=null`。同一存储上无法排除的冲突保守保留，跨迭代使用距离 1 的约束，不能据此断言精确的别名距离。
+- 沿指针转换、地址运算与 PHI 做基址集合的不动点传播，并结合基本块级指令对齐与 LLVM 18 `ScalarEvolution` 仿射偏移精确解析多 bank 分区（`complete` / `cyclic` / `block`）的 `bank_id`。把不同硬件存储对象或确定不同的 bank 视为独立；动态 bank 保留 `bank_id=null`。对循环内同存储访存使用 LLVM 18 `ScalarEvolution` 仿射距离方程精确判定无冲突或精确迭代距离 `distance=d`（兼容一维与嵌套二维循环），仅对非线性/间接寻址保守回退到 `distance=1, may_alias=true`。
 - 提供驱动时用 LLVM 18 的 clang++、llvm-profdata 和 llvm-cov 收集真实计数，按调试行、区域和循环回边投影。反转分支优先使用后继区域计数。多条语句共用一行、变换后缺少调试位置时投影可能近似。驱动失败会报错。无驱动或 `--skip-profile` 使用循环次数乘积，未知次数取 8，普通分支等概率。
 - 设备库按板卡选择离目标周期最近的一行。RAM 读取的负延迟标志归一为 1 周期。默认按每存储 1 读 1 写建模，MUX 每增加一路输入估算 0.10 ns。这个线性系数是可替换的估计值。
 

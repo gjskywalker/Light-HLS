@@ -11,7 +11,12 @@ def attributes(line: str) -> dict[str, str]:
     return {k.lower(): v for k, v in re.findall(r"(\w+)\s*=\s*([\w.+-]+)", line)}
 
 
-def annotate(graph: CDFG, reports: Reports, roots: dict[str, str]) -> None:
+def annotate(
+    graph: CDFG,
+    reports: Reports,
+    roots: dict[str, str],
+    accesses: dict[str, dict] | None = None,
+) -> None:
     sched = reports.schedule
     cfg = sched.get("pragma_configuration", {})
     objects = {m["name"]: m for m in reports.binding.get("memory_objects", [])}
@@ -90,7 +95,14 @@ def annotate(graph: CDFG, reports: Reports, roots: dict[str, str]) -> None:
             directives.constraints.append(
                 Limit(category, attrs, loop_id(stack[-1]) if stack else None)
             )
-    resolve_addresses(graph, {r: ids[n] for r, n in roots.items()}, reports.binding, ids)
+    resolve_addresses(
+        graph,
+        {r: ids[n] for r, n in roots.items()},
+        reports.binding,
+        ids,
+        schedule=reports.schedule,
+        accesses=accesses,
+    )
 
 
 def add_memories(
@@ -131,8 +143,91 @@ def add_memories(
     return ids
 
 
+def _bb_key(label: str) -> str:
+    return re.sub(r"[^0-9A-Za-z_]", "_", label)
+
+
+def _match_bindings_by_block(
+    graph: CDFG,
+    schedule: dict,
+    binding: dict,
+    ids: dict[str, str],
+) -> dict[str, dict]:
+    bindings = binding.get("memory_access_bindings", [])
+    if not bindings:
+        return {}
+    by_op = {item["operation"]: item for item in bindings if "operation" in item}
+    sched_blocks = {}
+    for blk in schedule.get("blocks", []):
+        items = [
+            by_op[ins["name"]]
+            for ins in blk.get("instructions", [])
+            if ins.get("opcode") in {"load", "store"} and ins.get("name") in by_op
+        ]
+        sched_blocks[_bb_key(blk.get("name", ""))] = items
+    matched: dict[str, dict] = {}
+    ops = graph.by_id
+    for bb in graph.cfg.basic_blocks:
+        candidates = sched_blocks.get(_bb_key(bb.orig_label))
+        if not candidates:
+            continue
+        bb_accesses = [ops[oid] for oid in bb.op_ids if ops[oid].side_effect in {"load", "store"}]
+        for is_write in (False, True):
+            want = [op for op in bb_accesses if (op.opcode == "store") == is_write]
+            have = [item for item in candidates if bool(item.get("is_write")) == is_write]
+            if len(want) == len(have):
+                for op, item in zip(want, have):
+                    if ids.get(item.get("memory")) == op.mem_id:
+                        matched[op.id] = item
+            else:
+                cursor = 0
+                for op in want:
+                    for idx in range(cursor, len(have)):
+                        if ids.get(have[idx].get("memory")) == op.mem_id:
+                            matched[op.id] = have[idx]
+                            cursor = idx + 1
+                            break
+    return matched
+
+
+def _infer_bank_from_scev(
+    mem,
+    scev: dict | None,
+    bank_depth: int | None,
+    by_header: dict[str, object],
+) -> int | None:
+    if not scev or not (scev.get("affine") and scev.get("element_indexed")):
+        return None
+    kind, banks, factor = mem.partition.kind, mem.partition.banks, mem.partition.factor
+    offset = int(scev["offset"])
+    terms = scev.get("terms", [])
+    if kind in {"cyclic", "complete"}:
+        modulus = factor if kind == "cyclic" else banks
+        if modulus > 0 and all(int(t["step"]) % modulus == 0 for t in terms):
+            bank = offset % modulus
+            return bank if 0 <= bank < banks else None
+    elif kind == "block" and bank_depth and bank_depth > 0:
+        lo, hi = offset, offset
+        for term in terms:
+            loop = by_header.get(term["loop_header"])
+            if loop is None or loop.trip_count_est is None:
+                return None
+            span = int(term["step"]) * (loop.trip_count_est - 1)
+            lo += min(0, span)
+            hi += max(0, span)
+        if lo >= 0 and lo // bank_depth == hi // bank_depth < banks:
+            return lo // bank_depth
+    return None
+
+
 def resolve_addresses(
-    graph: CDFG, roots: dict[str, str], binding: dict, ids: dict[str, str]
+    graph: CDFG,
+    roots: dict[str, str],
+    binding: dict,
+    ids: dict[str, str],
+    *,
+    schedule: dict | None = None,
+    accesses: dict[str, dict] | None = None,
 ) -> None:
     # Strength reduction can turn GEP into ptrtoint -> cyclic PHI/add -> inttoptr.
     bases = {token: {mem} for token, mem in roots.items()}
@@ -157,25 +252,40 @@ def resolve_addresses(
             if new and new != bases.get(op.id):
                 bases[op.id] = new
                 changed = True
-    accesses = [op for op in graph.ops if op.side_effect in {"load", "store"}]
-    bindings = binding.get("memory_access_bindings", [])
-    for i, op in enumerate(accesses):
+    mem_ops = [op for op in graph.ops if op.side_effect in {"load", "store"}]
+    for op in mem_ops:
         targets = bases.get(op.inputs[-1], set())
-        if len(targets) != 1:
+        if len(targets) == 1:
+            op.mem_id = next(iter(targets))
+    by_mem = {m.id: m for m in graph.memories}
+    bank_depths = {
+        ids[obj["name"]]: int(obj["bank_depth"])
+        for obj in binding.get("memory_objects", [])
+        if obj.get("name") in ids and obj.get("bank_depth")
+    }
+    matched = _match_bindings_by_block(graph, schedule or {}, binding, ids)
+    bindings = binding.get("memory_access_bindings", [])
+    if not matched and len(bindings) == len(mem_ops):
+        matched = {
+            op.id: item
+            for op, item in zip(mem_ops, bindings)
+            if bool(item.get("is_write")) == (op.opcode == "store")
+            and ids.get(item.get("memory")) == op.mem_id
+        }
+    by_header = {loop.header_bb: loop for loop in graph.loops}
+    scev_map = accesses or {}
+    for op in mem_ops:
+        if not op.mem_id:
             continue
-        op.mem_id = next(iter(targets))
-        mem = next(m for m in graph.memories if m.id == op.mem_id)
+        mem = by_mem[op.mem_id]
         if mem.partition.banks == 1:
             op.bank_id = 0
-        # TODO(phase2): Strengthen positional binding alignment with per-BB /
-        # instruction-level matching so complex multi-bank partitioned kernels
-        # retain exact bank_id for SDC memory-port constraints.
-        elif len(bindings) == len(accesses):
-            item = bindings[i]
-            if (
-                item["is_write"] == (op.opcode == "store")
-                and item.get("bank_mapping_exact")
-                and not item["bank_dynamic"]
-                and ids.get(item["memory"]) == op.mem_id
-            ):
-                op.bank_id = item["bank"]
+            continue
+        item = matched.get(op.id)
+        if item and item.get("bank_mapping_exact"):
+            if not item.get("bank_dynamic"):
+                op.bank_id = int(item["bank"])
+            continue
+        op.bank_id = _infer_bank_from_scev(
+            mem, scev_map.get(op.id), bank_depths.get(op.mem_id), by_header
+        )

@@ -4,7 +4,9 @@ import subprocess
 import pytest
 from conftest import FIXTURES, NESTED
 
+from frontend.directives import resolve_addresses
 from frontend.pipeline import frontend
+from ir.cdfg import Partition
 from ir.validation import digest
 
 
@@ -27,7 +29,13 @@ def test_annotated_input_ir_and_loop_analysis(dynamic):
         any(e.kind == "SSA_RAW" and e.distance == 1 for e in loop.carried_dep_edges)
         for loop in g.loops
     )
-    assert {"MEM_WAR", "MEM_RAW", "MEM_WAW", "CTRL", "SSA_RAW"} == {e.kind for e in g.dep_edges}
+    inner_mem = [e for e in g.loops[1].carried_dep_edges if e.kind.startswith("MEM_")]
+    outer_mem = [e for e in g.loops[0].carried_dep_edges if e.kind.startswith("MEM_")]
+    assert [(e.kind, e.distance, e.may_alias) for e in inner_mem] == [("MEM_RAW", 1, False)]
+    assert len(outer_mem) == 3 and all(
+        (e.kind, e.distance, e.may_alias) == ("MEM_RAW", 1, False) for e in outer_mem
+    )
+    assert {"MEM_RAW", "CTRL", "SSA_RAW"} == {e.kind for e in g.dep_edges}
     assert g.blocks["bb_7"].dom_parent == "bb_4"
     assert {o.mem_id for o in g.ops if o.side_effect in {"load", "store"}} == {"mem_0"}
     assert d.board == "u250" and d.operators["add:32"].delay_ns == 0.88
@@ -111,3 +119,126 @@ int main(void) {
     assert g.profile.source == "dynamic"
     assert g.profile.bb_counts[loop.header_bb] == 4
     assert g.profile.edge_probs[f"{loop.latch_bbs[0]}->{loop.header_bb}"] == 0.75
+
+
+def test_scev_loop_carried_distances(parse_graph):
+    # 1) A[i] = A[i] + 1: zero loop-carried MEM edges, exact intra-iteration MEM_WAR.
+    indep = parse_graph("""
+define void @kernel(ptr %a) {
+entry:
+  br label %loop
+loop:
+  %i = phi i64 [ 0, %entry ], [ %next, %loop ]
+  %p = getelementptr inbounds i32, ptr %a, i64 %i
+  %v = load i32, ptr %p
+  %u = add i32 %v, 1
+  store i32 %u, ptr %p
+  %next = add nuw nsw i64 %i, 1
+  %done = icmp eq i64 %next, 16
+  br i1 %done, label %exit, label %loop
+exit:
+  ret void
+}
+""")
+    assert not [e for e in indep.loops[0].carried_dep_edges if e.kind.startswith("MEM_")]
+    assert [
+        (e.kind, e.distance, e.may_alias) for e in indep.dep_edges if e.kind.startswith("MEM_")
+    ] == [("MEM_WAR", 0, False)]
+
+    # 2) A[i] = A[i-2] + 1: exact distance=2 MEM_RAW, no false WAW/WAR.
+    dist2 = parse_graph("""
+define void @kernel(ptr %a) {
+entry:
+  br label %loop
+loop:
+  %i = phi i64 [ 2, %entry ], [ %next, %loop ]
+  %im2 = add nsw i64 %i, -2
+  %p_r = getelementptr inbounds i32, ptr %a, i64 %im2
+  %p_w = getelementptr inbounds i32, ptr %a, i64 %i
+  %v = load i32, ptr %p_r
+  %u = add i32 %v, 1
+  store i32 %u, ptr %p_w
+  %next = add nuw nsw i64 %i, 1
+  %done = icmp eq i64 %next, 16
+  br i1 %done, label %exit, label %loop
+exit:
+  ret void
+}
+""")
+    carried = [e for e in dist2.loops[0].carried_dep_edges if e.kind.startswith("MEM_")]
+    assert [(e.kind, e.distance, e.may_alias) for e in carried] == [("MEM_RAW", 2, False)]
+
+    # 3) Indirect addressing A[idx[i]] = A[idx[i]] + 1: conservative sound fallback.
+    indirect = parse_graph("""
+define void @kernel(ptr %a, ptr %idx) {
+entry:
+  br label %loop
+loop:
+  %i = phi i64 [ 0, %entry ], [ %next, %loop ]
+  %pi = getelementptr inbounds i64, ptr %idx, i64 %i
+  %k = load i64, ptr %pi
+  %pa = getelementptr inbounds i32, ptr %a, i64 %k
+  %v = load i32, ptr %pa
+  %u = add i32 %v, 1
+  store i32 %u, ptr %pa
+  %next = add nuw nsw i64 %i, 1
+  %done = icmp eq i64 %next, 16
+  br i1 %done, label %exit, label %loop
+exit:
+  ret void
+}
+""")
+    carried_ind = [e for e in indirect.loops[0].carried_dep_edges if e.kind.startswith("MEM_")]
+    assert carried_ind and all(e.distance == 1 and e.may_alias for e in carried_ind)
+
+
+def test_multibank_partition_resolution(tmp_path, parse_graph):
+    from frontend.light_hls_bridge import ROOT
+
+    src = ROOT / "Light_HLS/App/backend_array_partition/backend_array_partition_cyclic.cpp"
+    g, _ = frontend(src, "backend_array_partition_cyclic", tmp_path, board="artix7_a12t")
+    loads = [o for o in g.ops if o.opcode == "load"]
+    stores = [o for o in g.ops if o.opcode == "store"]
+    assert [o.bank_id for o in loads] == [0, 1, 2, 3]
+    assert [o.bank_id for o in stores] == [0]
+
+    # Per-BB matching still resolves exact banks when bindings omit another BB's access,
+    # and pure LLVM SCEV infers cyclic/block banks when Light-HLS bindings are absent.
+    g2 = parse_graph("""
+define void @kernel(ptr %a, ptr %b) {
+entry:
+  %p0 = getelementptr inbounds i32, ptr %a, i64 0
+  %p1 = getelementptr inbounds i32, ptr %a, i64 1
+  %v0 = load i32, ptr %p0
+  %v1 = load i32, ptr %p1
+  %s = add i32 %v0, %v1
+  %q = getelementptr inbounds i32, ptr %b, i64 5
+  store i32 %s, ptr %q
+  ret void
+}
+""")
+    g2.memories[0].partition = Partition("cyclic", 1, 4, 4)
+    g2.memories[1].partition = Partition("block", 1, 2, 2)
+    for o in g2.ops:
+        o.bank_id = None
+    scev = {
+        o.id: {
+            "affine": True,
+            "base": "arg_0" if o.opcode == "load" else "arg_1",
+            "offset": 0 if o.id == "op_2" else (1 if o.id == "op_3" else 5),
+            "element_indexed": True,
+            "element_bytes": 4,
+            "terms": [],
+        }
+        for o in g2.ops
+        if o.side_effect in {"load", "store"}
+    }
+    resolve_addresses(
+        g2,
+        {"arg_0": "mem_0", "arg_1": "mem_1"},
+        {"memory_objects": [{"name": "b", "bank_depth": 4}]},
+        {"a": "mem_0", "b": "mem_1"},
+        accesses=scev,
+    )
+    assert [o.bank_id for o in g2.ops if o.opcode == "load"] == [0, 1]
+    assert [o.bank_id for o in g2.ops if o.opcode == "store"] == [1]

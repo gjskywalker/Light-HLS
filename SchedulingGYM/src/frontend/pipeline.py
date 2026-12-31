@@ -27,7 +27,9 @@ def frontend(
         work = Path(workdir)
         reports = light_hls_bridge.extract(source, top, board, mhz, work)
         annotated_ir = work / "annotated_input_ir.ll"
-        cfg, ops, loops, roots, lines = llvm_ir_parser.parse(reports.ir, top, annotated_ir)
+        cfg, ops, loops, roots, lines, accesses = llvm_ir_parser.parse(
+            reports.ir, top, annotated_ir
+        )
         sha = digest(annotated_ir.read_bytes())
         graph = CDFG(
             "1.0",
@@ -43,8 +45,8 @@ def frontend(
             Pragmas([], []),
             Profile("static_est", {}, {}, ""),
         )
-        directives.annotate(graph, reports, roots)
-        analyze(graph)
+        directives.annotate(graph, reports, roots, accesses)
+        analyze(graph, accesses)
         coverage = profiler.collect(source, driver, top, work, timeout) if driver else None
         graph.profile = profiler.estimate(graph, lines, coverage)
         for name, obj in (("cdfg", graph), ("device", device)):

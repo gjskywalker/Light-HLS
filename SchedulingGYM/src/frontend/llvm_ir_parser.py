@@ -38,7 +38,7 @@ def _adapter() -> Path:
 
 def parse(
     ir: Path, top: str, annotated_ir: Path
-) -> tuple[CFG, list[Operation], list[Loop], dict[str, str], dict[str, int]]:
+) -> tuple[CFG, list[Operation], list[Loop], dict[str, str], dict[str, int], dict[str, dict]]:
     raw = json.loads(subprocess.check_output([_adapter(), ir, top, annotated_ir], timeout=90))
     # Strip the ephemeral working directory, retaining all debug locations.
     records = annotated_ir.read_text().splitlines(keepends=True)
@@ -93,4 +93,4 @@ def parse(
         parent = next((x.id for x in reversed(loops) if item["header_bb"] in x.body_bbs), None)
         item["trip_count_est"] = item["trip_count_est"] or None
         loops.append(Loop(id=f"loop_{i}", parent_loop=parent, **item))
-    return cfg, ops, loops, raw["roots"], lines
+    return cfg, ops, loops, raw["roots"], lines, raw.get("accesses", {})

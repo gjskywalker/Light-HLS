@@ -2,6 +2,7 @@
 #include "llvm/Analysis/AssumptionCache.h"
 #include "llvm/Analysis/LoopInfo.h"
 #include "llvm/Analysis/ScalarEvolution.h"
+#include "llvm/Analysis/ScalarEvolutionExpressions.h"
 #include "llvm/Analysis/TargetLibraryInfo.h"
 #include "llvm/Demangle/Demangle.h"
 #include "llvm/IR/Dominators.h"
@@ -118,8 +119,161 @@ struct Extractor {
                   {"volatile", I.isVolatile() || I.isAtomic()}};
   }
 
+  struct Affine {
+    std::string base;
+    int64_t offset = 0;
+    std::map<const Loop *, int64_t> steps;
+  };
+
+  bool decompose(const SCEV *S, Affine &out, int64_t scale = 1) {
+    if (auto *C = dyn_cast<SCEVConstant>(S)) {
+      if (!C->getAPInt().isSignedIntN(64))
+        return false;
+      __int128 delta = (__int128)C->getAPInt().getSExtValue() * scale;
+      __int128 next = (__int128)out.offset + delta;
+      if (next < INT64_MIN || next > INT64_MAX)
+        return false;
+      out.offset = (int64_t)next;
+      return true;
+    }
+    if (auto *Add = dyn_cast<SCEVAddExpr>(S)) {
+      for (const SCEV *Op : Add->operands())
+        if (!decompose(Op, out, scale))
+          return false;
+      return true;
+    }
+    if (auto *AR = dyn_cast<SCEVAddRecExpr>(S)) {
+      if (!AR->isAffine())
+        return false;
+      auto *StepC = dyn_cast<SCEVConstant>(AR->getStepRecurrence(*sePtr));
+      if (!StepC || !StepC->getAPInt().isSignedIntN(64))
+        return false;
+      __int128 step = (__int128)StepC->getAPInt().getSExtValue() * scale;
+      __int128 next = (__int128)out.steps[AR->getLoop()] + step;
+      if (next < INT64_MIN || next > INT64_MAX)
+        return false;
+      out.steps[AR->getLoop()] = (int64_t)next;
+      return decompose(AR->getStart(), out, scale);
+    }
+    if (auto *Mul = dyn_cast<SCEVMulExpr>(S)) {
+      if (Mul->getNumOperands() != 2)
+        return false;
+      auto *C = dyn_cast<SCEVConstant>(Mul->getOperand(0));
+      const SCEV *Other = Mul->getOperand(1);
+      if (!C) {
+        C = dyn_cast<SCEVConstant>(Mul->getOperand(1));
+        Other = Mul->getOperand(0);
+      }
+      if (!C || !C->getAPInt().isSignedIntN(64))
+        return false;
+      __int128 k = (__int128)C->getAPInt().getSExtValue() * scale;
+      if (k < INT64_MIN || k > INT64_MAX)
+        return false;
+      Affine sub;
+      if (!decompose(Other, sub, (int64_t)k) || !sub.base.empty())
+        return false;
+      __int128 next = (__int128)out.offset + sub.offset;
+      if (next < INT64_MIN || next > INT64_MAX)
+        return false;
+      out.offset = (int64_t)next;
+      for (auto &kv : sub.steps) {
+        __int128 s = (__int128)out.steps[kv.first] + kv.second;
+        if (s < INT64_MIN || s > INT64_MAX)
+          return false;
+        out.steps[kv.first] = (int64_t)s;
+      }
+      return true;
+    }
+    if (auto *Cast = dyn_cast<SCEVPtrToIntExpr>(S)) {
+      return decompose(Cast->getOperand(), out, scale);
+    }
+    if (auto *Cast = dyn_cast<SCEVSignExtendExpr>(S)) {
+      auto *AR = dyn_cast<SCEVAddRecExpr>(Cast->getOperand());
+      if (AR && AR->getNoWrapFlags(SCEV::FlagNSW))
+        return decompose(AR, out, scale);
+      return false;
+    }
+    if (auto *Cast = dyn_cast<SCEVZeroExtendExpr>(S)) {
+      auto *AR = dyn_cast<SCEVAddRecExpr>(Cast->getOperand());
+      if (AR && AR->getNoWrapFlags(SCEV::FlagNUW))
+        return decompose(AR, out, scale);
+      return false;
+    }
+    if (auto *U = dyn_cast<SCEVUnknown>(S)) {
+      if (scale != 1 || !out.base.empty())
+        return false;
+      llvm::Value *V = U->getValue();
+      while (auto *Cast = dyn_cast<CastInst>(V)) {
+        if (isa<PtrToIntInst, BitCastInst, AddrSpaceCastInst>(Cast))
+          V = Cast->getOperand(0);
+        else
+          break;
+      }
+      if (ids.count(V) && memories.find(ids.at(V)) != memories.end()) {
+        out.base = ids.at(V);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  ScalarEvolution *sePtr = nullptr;
+
+  Object analyzeAccess(Instruction &I) {
+    llvm::Value *ptr = nullptr;
+    Type *valTy = nullptr;
+    if (auto *L = dyn_cast<LoadInst>(&I)) {
+      ptr = L->getPointerOperand();
+      valTy = L->getType();
+    } else if (auto *S = dyn_cast<StoreInst>(&I)) {
+      ptr = S->getPointerOperand();
+      valTy = S->getValueOperand()->getType();
+    } else {
+      return Object{};
+    }
+    bool lightAddr = isa<IntToPtrInst>(ptr);
+    llvm::Value *exprVal = lightAddr ? cast<IntToPtrInst>(ptr)->getOperand(0) : ptr;
+    int64_t elemBytes =
+        valTy->isSized() ? (int64_t)layout.getTypeAllocSize(valTy).getKnownMinValue() : 0;
+    Affine info;
+    bool ok = sePtr && sePtr->isSCEVable(exprVal->getType()) &&
+              decompose(sePtr->getSCEV(exprVal), info) && !info.base.empty();
+    bool elemIndexed = lightAddr;
+    if (ok && !lightAddr && elemBytes > 0) {
+      bool divisible = (info.offset % elemBytes == 0);
+      for (auto &kv : info.steps)
+        if (kv.second % elemBytes != 0)
+          divisible = false;
+      if (divisible) {
+        info.offset /= elemBytes;
+        for (auto &kv : info.steps)
+          kv.second /= elemBytes;
+        elemIndexed = true;
+      }
+    }
+    Array terms;
+    if (ok) {
+      for (auto &kv : info.steps)
+        if (kv.second != 0)
+          terms.push_back(Object{{"loop_header", ids[kv.first->getHeader()]},
+                                 {"step", kv.second}});
+    }
+    return Object{{"affine", ok},
+                  {"base", ok ? json::Value(info.base) : json::Value(nullptr)},
+                  {"offset", ok ? info.offset : 0},
+                  {"element_indexed", elemIndexed},
+                  {"element_bytes", elemBytes},
+                  {"terms", std::move(terms)}};
+  }
+
   Object run() {
     Array blocks, ops, trips;
+    Object accesses;
+    TargetLibraryInfoImpl impl(Triple(F.getParent()->getTargetTriple()));
+    TargetLibraryInfo tli(impl);
+    AssumptionCache ac(F);
+    ScalarEvolution se(F, tli, ac, dom, loops);
+    sePtr = &se;
     for (auto &B : F) {
       Array succs, opIds;
       for (auto *S : successors(&B))
@@ -128,6 +282,8 @@ struct Extractor {
         if (hardware(I)) {
           ops.push_back(instruction(I));
           opIds.push_back(ids[&I]);
+          if (isa<LoadInst, StoreInst>(I))
+            accesses[ids[&I]] = analyzeAccess(I);
         }
       auto *node = dom.getNode(&B);
       auto *parent = node ? node->getIDom() : nullptr;
@@ -138,10 +294,6 @@ struct Extractor {
           {"succs", std::move(succs)},
           {"dom_parent", parent ? json::Value(ids[parent->getBlock()]) : json::Value(nullptr)}});
     }
-    TargetLibraryInfoImpl impl(Triple(F.getParent()->getTargetTriple()));
-    TargetLibraryInfo tli(impl);
-    AssumptionCache ac(F);
-    ScalarEvolution se(F, tli, ac, dom, loops);
     for (Loop *L : loops.getLoopsInPreorder()) {
       Array body, latches, exiting;
       for (auto &B : F)
@@ -161,7 +313,8 @@ struct Extractor {
     return Object{{"blocks", std::move(blocks)},
                   {"ops", std::move(ops)},
                   {"roots", std::move(memories)},
-                  {"loops", std::move(trips)}};
+                  {"loops", std::move(trips)},
+                  {"accesses", std::move(accesses)}};
   }
 };
 
