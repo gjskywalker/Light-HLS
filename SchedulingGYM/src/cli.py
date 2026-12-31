@@ -9,6 +9,7 @@ from frontend.pipeline import frontend
 from hyperblock_opt.gate1 import verify_files
 from hyperblock_opt.pipeline import run
 from stage1_eval.runner import evaluate_stage1
+from stage1_eval.scoring import run_policy_file
 
 
 def frequency(value: str) -> float:
@@ -36,6 +37,9 @@ def main() -> int:
     phase.add_argument("--skip-profile", action="store_true")
     engine = commands.add_parser("hyperblock")
     engine.add_argument("cdfg", type=Path)
+    engine.add_argument("--policy", type=Path, help="run a Stage I Python policy in the sandbox")
+    engine.add_argument("--output", type=Path, help="destination hyperblock.json path")
+    engine.add_argument("--sandbox-timeout", type=float, default=15)
     for sub in (phase, engine):
         sub.add_argument("--rounds", type=nonnegative, default=3, help="IfConversion rounds (3)")
         sub.add_argument(
@@ -93,7 +97,22 @@ def main() -> int:
         return 0 if summary["dev"] and summary["dev"]["gate1_valid_count"] else 1
     if args.command == "verify":
         report = verify_files(args.cdfg, args.hyperblock)
+    elif args.command == "hyperblock" and args.policy is not None:
+        if args.sandbox_timeout <= 0:
+            parser.error("--sandbox-timeout must be positive")
+        row, _ = run_policy_file(
+            args.cdfg, args.policy, output=args.output, sandbox_timeout=args.sandbox_timeout
+        )
+        payload = row["gate1_report"] or {
+            "passed": False,
+            "stage": row["stage"],
+            "error_kind": row["error_kind"],
+            "error_message": row["error_message"],
+        }
+        print(json.dumps(payload, indent=2))
+        return 0 if row["gate1"] else 1
     else:
+        output = None
         if args.command == "phase1":
             frontend(
                 args.source,
@@ -105,8 +124,11 @@ def main() -> int:
                 timeout=args.timeout,
             )
             args.cdfg = args.output / "cdfg.json"
+        else:
+            output = args.output
         report = run(
             args.cdfg,
+            output=output,
             rounds=args.rounds,
             max_inline_ops=args.max_inline_ops,
             max_succs=args.max_succs,

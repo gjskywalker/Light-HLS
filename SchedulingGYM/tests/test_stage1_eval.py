@@ -1,11 +1,14 @@
 import ast
 import json
+import os
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 from agent_examples import peeled_nested
 
+from hyperblock_opt.gate1 import verify_files
 from hyperblock_opt.pipeline import build
 from ir.cdfg import CDFG, CFG, BasicBlock, Hazards, Operation, Pragmas, Profile
 from ir.hyperblock import Checks
@@ -144,6 +147,41 @@ def test_mock_refinement_and_frozen_transfer(tmp_path):
     assert summary["dev"]["gate1_valid_rate"] == summary["eval"]["gate1_valid_rate"] == 1
     assert data["eval"][0]["design_id"] == "withheld"
     assert data["eval"][0]["metrics"] == data["eval"][0]["reference"]
+    assert summary["hyperblocks"] == {
+        "dev": ["hyperblocks/dev/visible.hyperblock.json"],
+        "eval": ["hyperblocks/eval/withheld.hyperblock.json"],
+    }
+    dev_hb = out / "hyperblocks/dev/visible.hyperblock.json"
+    eval_hb = out / "hyperblocks/eval/withheld.hyperblock.json"
+    assert verify_files(dev, dev_hb).passed and verify_files(hidden, eval_hb).passed
+    assert json.loads(dev_hb.read_text())["gate1_report"]["passed"]
+
+
+def test_cli_hyperblock_policy(tmp_path):
+    cdfg = _fixture(tmp_path / "cdfg.json", "design_cli")
+    good_policy = tmp_path / "good.py"
+    good_policy.write_text(POLICY)
+    out = tmp_path / "custom" / "hb.json"
+    env = {**os.environ, "PYTHONPATH": str(Path(__file__).parents[1] / "src")}
+    res = subprocess.run(
+        [sys.executable, "-m", "cli", "hyperblock", str(cdfg), "--policy", str(good_policy), "--output", str(out)],
+        capture_output=True,
+        text=True,
+        env=env,
+    )
+    assert res.returncode == 0, res.stderr + res.stdout
+    assert json.loads(res.stdout)["passed"] and verify_files(cdfg, out).passed
+
+    bad_policy = tmp_path / "bad.py"
+    bad_policy.write_text("def build_hyperblock(cdfg):\n    import os\n    return {}")
+    fail = subprocess.run(
+        [sys.executable, "-m", "cli", "hyperblock", str(cdfg), "--policy", str(bad_policy), "--output", str(tmp_path / "nope.json")],
+        capture_output=True,
+        text=True,
+        env=env,
+    )
+    assert fail.returncode == 1 and not (tmp_path / "nope.json").exists()
+    assert json.loads(fail.stdout)["error_kind"] == "ast"
 
 
 def test_canned_outcome_and_funnel(tmp_path):

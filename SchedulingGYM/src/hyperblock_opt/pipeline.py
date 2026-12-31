@@ -36,7 +36,9 @@ def build(
     return result
 
 
-def run(path: Path, **options) -> Hyperblocks:
+def run(path: Path, *, output: Path | None = None, **options) -> Hyperblocks:
     result = build(read(path, CDFG), source_bytes=path.read_bytes(), **options)
-    path.with_name("hyperblock.json").write_bytes(serialize(result))
+    dest = output or path.with_name("hyperblock.json")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_bytes(serialize(result))
     return result

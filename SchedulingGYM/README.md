@@ -29,6 +29,8 @@ out=runs/scheduling_gym/demo_partition
 python -m cli phase1 "Light_HLS/App/backend_array_partition/$top.cpp" \
   --top "$top" --board artix7_a12t --freq 100 --output "$out"
 python -m cli hyperblock "$out/cdfg.json" --rounds 3 --max-inline-ops 50 --max-succs 2
+# 或在断网沙箱中运行已冻结的 Stage I 策略，写出已盖 Gate I 章的 hyperblock.json：
+python -m cli hyperblock "$out/cdfg.json" --policy runs/scheduling_gym/eval_stage1_unroll/best_policy.py --output "$out/ai.hyperblock.json"
 ```
 
 命令输出结构化检查结果。Gate I 拒绝候选时返回码为 1。驱动只应来自可信输入，编译、执行与覆盖率转换各受 `--timeout` 限制，默认 30 秒。驱动和内核都通过 clang++ 编译，声明需使用相同的链接约定。示例驱动为访问 `A[-1]` 的内核预留一行，并把数组初始化为递推的不动点，避免有符号溢出。
@@ -49,7 +51,7 @@ python -m cli eval-stage1 \
 - `--dev` 和可选的 `--eval` 各接受一个或多个 CDFG 路径。每轮发出一次独立请求。`fixed_diagnostics` 反馈上一份策略的逐核失败阶段、检查结果、错误和参考指标。`outcome_only` 只反馈开发集通过数和总数。迁移集在选优结束后才读取，不参与反馈。
 - 每次模型回复包含 `policy` 和 `rationale`。策略实现 `def build_hyperblock(cdfg: dict) -> dict`，收到与提示词一致的匿名图。原函数名、块标签和工具备注已替换。策略须原样返回 `cdfg["design_id"]` 和 `cdfg["cdfg_sha256"]`，后者是原始文件字节的摘要。策略在独立断网沙箱内执行，只读挂载解释器、系统库和执行脚本。逐核依次检查执行、严格的 `Hyperblocks` 契约和独立重算的 Gate I。
 - 按开发集 Gate I 通过数、通过样本的平均热度覆盖率、平均 DAG 深度比（越小越好）、剪枝与优化总数依次选优。完全并列时保留较早提案。覆盖率按原始基本块去重，分母为全部块的执行频率之和。深度按最长链上的操作数计算，跨超块取最大值。`Kernel.load` 对原始 CDFG 运行默认的 `hyperblock_opt.pipeline.build`，以通过 Gate I 的 Vericert 基线计算参考指标。`summary.json` 的顶层字段 `reference_baseline` 为 `"vericert_pldi24"`。参考深度为零时以 1 加候选深度计比值。结构指标不代表硬件延迟。
-- `trajectory.json` 含完整提示词、模型回复、逐轮用量与逐核结果，`best_policy.py` 保存选中的原始策略，`summary.json` 汇总开发与迁移结果。未报告的 token 分类为 `null`。没有任何开发核通过时命令返回 1。生成的 Python 仍属不可信输入，只应通过沙箱重放。
+- `trajectory.json` 含完整提示词、模型回复、逐轮用量与逐核结果，`best_policy.py` 保存选中的原始策略，`hyperblocks/{dev,eval}/<design_id>.hyperblock.json` 自动落盘 `best_policy.py` 在开发集和迁移集上通过 Gate I 的超块产物（含真实 `gate1_report`，可直接作为 Stage II 输入），`summary.json` 汇总开发、迁移结果与产物清单。未报告的 token 分类为 `null`。没有任何开发核通过时命令返回 1。生成的 Python 仍属不可信输入，只应通过沙箱重放。
 - `--provider agy --agy-schema` 启用该 CLI 的输出契约。离线测试可用 `--provider mock --mock-policy first.py second.py --budget 2`，或向 `stage1_eval.runner.evaluate_stage1` 传入 `mock` 回调或策略列表。
 
 ## 产物与边界

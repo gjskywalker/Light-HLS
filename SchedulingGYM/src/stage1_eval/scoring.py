@@ -12,7 +12,7 @@ from hyperblock_opt.gate1 import verify
 from hyperblock_opt.pipeline import build as build_vericert
 from ir.cdfg import CDFG
 from ir.hyperblock import Hyperblocks
-from ir.validation import adapter
+from ir.validation import adapter, serialize
 from llm.privacy import sanitize_text
 from llm.sandbox import run_policy
 
@@ -62,16 +62,20 @@ class Kernel:
     reference_errors: list[str]
 
     @classmethod
-    def load(cls, path: Path) -> "Kernel":
+    def load(cls, path: Path, *, with_reference: bool = True) -> "Kernel":
         raw = path.read_bytes()
         graph = adapter(CDFG).validate_json(raw, strict=True)
         view = sanitized_cdfg(graph, raw)
+        if not with_reference:
+            return cls(graph, raw, view, None, [])
         baseline = build_vericert(graph, source_bytes=raw)
         metrics = structural_metrics(graph, baseline) if baseline.gate1_report.passed else None
         return cls(graph, raw, view, metrics, baseline.gate1_report.errors)
 
 
-def score_policy(policy: str | None, kernel: Kernel, sandbox_timeout: float = 15) -> dict:
+def evaluate_policy(
+    policy: str | None, kernel: Kernel, sandbox_timeout: float = 15
+) -> tuple[dict, Hyperblocks | None]:
     row = dict(
         design_id=kernel.graph.design_id,
         cdfg_sha256=kernel.view["cdfg_sha256"],
@@ -89,7 +93,7 @@ def score_policy(policy: str | None, kernel: Kernel, sandbox_timeout: float = 15
         error_message=None,
     )
     if policy is None:
-        return row
+        return row, None
     run = run_policy(policy, kernel.view, timeout=sandbox_timeout)
     row.update(
         stage="Exec",
@@ -99,7 +103,7 @@ def score_policy(policy: str | None, kernel: Kernel, sandbox_timeout: float = 15
         error_message=run.error_message,
     )
     if not run.ok:
-        return row
+        return row, None
     row["stage"] = "Schema"
     try:
         candidate = adapter(Hyperblocks).validate_json(
@@ -108,11 +112,12 @@ def score_policy(policy: str | None, kernel: Kernel, sandbox_timeout: float = 15
     except ValidationError as exc:
         errors = [f"{e['loc']}: {e['msg']}" for e in exc.errors(include_input=False)]
         row.update(error_kind="invalid_schema", error_message=sanitize_text("\n".join(errors)))
-        return row
+        return row, None
     except (ValueError, RecursionError) as exc:
         row.update(error_kind="invalid_schema", error_message=sanitize_text(str(exc)))
-        return row
+        return row, None
     report = verify(kernel.graph, candidate, source_bytes=kernel.source)
+    candidate.gate1_report = report
     row.update(stage="Gate I", schema=True, gate1=report.passed, gate1_report=asdict(report))
     if report.passed:
         metrics = structural_metrics(kernel.graph, candidate)
@@ -121,7 +126,27 @@ def score_policy(policy: str | None, kernel: Kernel, sandbox_timeout: float = 15
             base = kernel.reference["dag_critical_depth"]
             depth = metrics["dag_critical_depth"]
             row["dag_depth_ratio"] = depth / base if base else 1.0 + depth
-    return row
+    return row, candidate
+
+
+def score_policy(policy: str | None, kernel: Kernel, sandbox_timeout: float = 15) -> dict:
+    return evaluate_policy(policy, kernel, sandbox_timeout)[0]
+
+
+def run_policy_file(
+    cdfg_path: Path,
+    policy_path: Path,
+    *,
+    output: Path | None = None,
+    sandbox_timeout: float = 15,
+) -> tuple[dict, Hyperblocks | None]:
+    kernel = Kernel.load(cdfg_path, with_reference=False)
+    row, candidate = evaluate_policy(policy_path.read_text(), kernel, sandbox_timeout)
+    if candidate is not None:
+        dest = output or cdfg_path.with_name("hyperblock.json")
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(serialize(candidate))
+    return row, candidate
 
 
 def aggregate(rows: list[dict]) -> dict:
