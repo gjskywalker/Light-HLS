@@ -1,4 +1,4 @@
-"""Command-line entry points for Phase 1, Gate I replay and policy evaluation."""
+"""Command-line entry points for both scheduling stages, replay and policy evaluation."""
 
 import argparse
 import json
@@ -8,8 +8,12 @@ from pathlib import Path
 from frontend.pipeline import frontend
 from hyperblock_opt.gate1 import verify_files
 from hyperblock_opt.pipeline import run
+from sdc_sched.gate2 import verify_files as verify_schedule
+from sdc_sched.pipeline import run as schedule
 from stage1_eval.runner import evaluate_stage1
 from stage1_eval.scoring import run_policy_file
+from stage2_eval.runner import evaluate_stage2
+from stage2_eval.scoring import run_schedule_policy_file
 
 
 def frequency(value: str) -> float:
@@ -21,6 +25,85 @@ def nonnegative(value: str) -> int:
     if number < 0:
         raise argparse.ArgumentTypeError("expected a nonnegative integer")
     return number
+
+
+def _solver_options(parser):
+    parser.add_argument("--sandbox-timeout", type=float, default=20)
+    parser.add_argument("--max-solver-calls", type=nonnegative, default=200)
+    parser.add_argument("--solver-timeout", type=float, default=5.0)
+
+
+def _evaluation_options(commands, stage):
+    name = "hyperblock" if stage == 1 else "schedule"
+    sub = commands.add_parser(f"eval-stage{stage}", help=f"develop and freeze a {name} policy")
+    spec = (
+        dict(type=Path, metavar="CDFG")
+        if stage == 1
+        else dict(metavar="SPEC", help="directory or cdfg:hyperblock:device triple")
+    )
+    sub.add_argument("--dev", nargs="+", required=True, **spec)
+    sub.add_argument("--eval", nargs="+", default=[], **spec)
+    sub.add_argument("--provider", choices=("codex", "agy", "mock"), default="codex")
+    sub.add_argument("--model")
+    sub.add_argument("--effort", choices=("low", "medium", "high"), default="medium")
+    sub.add_argument("--budget", type=int, default=3)
+    sub.add_argument(
+        "--feedback", choices=("fixed_diagnostics", "outcome_only"), default="fixed_diagnostics"
+    )
+    sub.add_argument("--timeout", type=float, default=120)
+    if stage == 1:
+        sub.add_argument("--sandbox-timeout", type=float, default=15)
+    else:
+        _solver_options(sub)
+    sub.add_argument("--output", type=Path, required=True)
+    sub.add_argument("--agy-schema", action="store_true")
+    sub.add_argument("--mock-policy", nargs="+", type=Path, help="one Python file per round")
+
+
+def _evaluate(args, parser) -> int:
+    if args.provider == "mock" and len(args.mock_policy or []) < args.budget:
+        parser.error("mock requires one --mock-policy file per proposal")
+    options = dict(
+        provider=args.provider,
+        model=args.model,
+        effort=args.effort,
+        budget=args.budget,
+        feedback=args.feedback,
+        output=args.output,
+        timeout=args.timeout,
+        sandbox_timeout=args.sandbox_timeout,
+        agy_schema=args.agy_schema,
+    )
+    try:
+        if args.provider == "mock":
+            options["mock"] = [p.read_text() for p in args.mock_policy]
+        if args.command == "eval-stage1":
+            summary = evaluate_stage1(args.dev, eval_cdfgs=args.eval, **options)
+            key = "gate1_valid_count"
+        else:
+            summary = evaluate_stage2(
+                args.dev,
+                eval_specs=args.eval,
+                max_solver_calls=args.max_solver_calls,
+                solver_timeout=args.solver_timeout,
+                **options,
+            )
+            key = "gate2_valid_count"
+    except (ValueError, OSError) as exc:
+        parser.error(str(exc))
+    print(json.dumps(summary, indent=2))
+    return 0 if summary["dev"] and summary["dev"][key] else 1
+
+
+def _policy_report(row, gate) -> int:
+    payload = row[gate + "_report"] or {
+        "passed": False,
+        "stage": row["stage"],
+        "error_kind": row["error_kind"],
+        "error_message": row["error_message"],
+    }
+    print(json.dumps(payload, indent=2))
+    return 0 if row[gate] else 1
 
 
 def main() -> int:
@@ -57,45 +140,43 @@ def main() -> int:
     gate = commands.add_parser("verify")
     gate.add_argument("cdfg", type=Path)
     gate.add_argument("hyperblock", type=Path)
-    evaluation = commands.add_parser("eval-stage1", help="develop and freeze a hyperblock policy")
-    evaluation.add_argument("--dev", type=Path, nargs="+", required=True)
-    evaluation.add_argument("--eval", type=Path, nargs="+", default=[])
-    evaluation.add_argument("--provider", choices=("codex", "agy", "mock"), default="codex")
-    evaluation.add_argument("--model")
-    evaluation.add_argument("--effort", choices=("low", "medium", "high"), default="medium")
-    evaluation.add_argument("--budget", type=int, default=3)
-    evaluation.add_argument(
-        "--feedback", choices=("fixed_diagnostics", "outcome_only"), default="fixed_diagnostics"
-    )
-    evaluation.add_argument("--timeout", type=float, default=120)
-    evaluation.add_argument("--sandbox-timeout", type=float, default=15)
-    evaluation.add_argument("--output", type=Path, required=True)
-    evaluation.add_argument("--agy-schema", action="store_true")
-    evaluation.add_argument("--mock-policy", nargs="+", type=Path, help="one Python file per round")
+    produce = commands.add_parser("schedule", help="schedule hyperblocks with SDC+SAT")
+    replay = commands.add_parser("verify-schedule", help="independently replay Gate II")
+    for sub in (produce, replay):
+        sub.add_argument("cdfg", type=Path)
+        sub.add_argument("hyperblock", type=Path)
+        sub.add_argument("device", type=Path)
+    produce.add_argument("--output", type=Path)
+    produce.add_argument("--timeout", type=float, default=10.0)
+    replay.add_argument("schedule", type=Path)
+    produce.add_argument("--policy", type=Path, help="run a Stage II policy in the sandbox")
+    _solver_options(produce)
+    for stage in (1, 2):
+        _evaluation_options(commands, stage)
     args = parser.parse_args()
-    if args.command == "eval-stage1":
-        if args.provider == "mock" and len(args.mock_policy or []) < args.budget:
-            parser.error("mock requires one --mock-policy file per proposal")
+    if args.command in {"eval-stage1", "eval-stage2"}:
+        return _evaluate(args, parser)
+    if args.command in {"schedule", "verify-schedule"}:
+        inputs = args.cdfg, args.hyperblock, args.device
         try:
-            summary = evaluate_stage1(
-                args.dev,
-                eval_cdfgs=args.eval,
-                provider=args.provider,
-                model=args.model,
-                effort=args.effort,
-                budget=args.budget,
-                feedback=args.feedback,
-                output=args.output,
-                timeout=args.timeout,
-                sandbox_timeout=args.sandbox_timeout,
-                agy_schema=args.agy_schema,
-                mock=[p.read_text() for p in args.mock_policy] if args.provider == "mock" else None,
-            )
+            if args.command == "schedule":
+                if args.policy is not None:
+                    row, _ = run_schedule_policy_file(
+                        *inputs,
+                        args.policy,
+                        output=args.output,
+                        sandbox_timeout=args.sandbox_timeout,
+                        max_solver_calls=args.max_solver_calls,
+                        solver_timeout=args.solver_timeout,
+                    )
+                    return _policy_report(row, "gate2")
+                result = schedule(*inputs, output=args.output, timeout_s=args.timeout)
+                report = result.gate2_report
+            else:
+                report = verify_schedule(*inputs, args.schedule)
         except (ValueError, OSError) as exc:
             parser.error(str(exc))
-        print(json.dumps(summary, indent=2))
-        return 0 if summary["dev"] and summary["dev"]["gate1_valid_count"] else 1
-    if args.command == "verify":
+    elif args.command == "verify":
         report = verify_files(args.cdfg, args.hyperblock)
     elif args.command == "hyperblock" and args.policy is not None:
         if args.sandbox_timeout <= 0:
@@ -103,14 +184,7 @@ def main() -> int:
         row, _ = run_policy_file(
             args.cdfg, args.policy, output=args.output, sandbox_timeout=args.sandbox_timeout
         )
-        payload = row["gate1_report"] or {
-            "passed": False,
-            "stage": row["stage"],
-            "error_kind": row["error_kind"],
-            "error_message": row["error_message"],
-        }
-        print(json.dumps(payload, indent=2))
-        return 0 if row["gate1"] else 1
+        return _policy_report(row, "gate1")
     else:
         output = None
         if args.command == "phase1":

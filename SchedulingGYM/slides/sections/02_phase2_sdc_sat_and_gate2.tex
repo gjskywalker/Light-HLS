@@ -1,0 +1,64 @@
+\begin{frame}[plain]
+\begin{reviewcanvas}{SchedulingGYM --- Phase 2: SDC+SAT Scheduling \& Gate II}
+  \foreach \a/\b/\c in {5.8/26.0/Muted,29.4/60.4/Navy,63.8/98.2/Amber,
+                           101.6/124.4/Teal,127.8/154.2/Teal}
+    \draw[panel=\c] (\a,15.15) rectangle (\b,27.45);
+  \foreach \x in {26.5,60.9,98.7,124.9}
+    \draw[flow=Navy] (\x,21.3) -- ++(2.4,0);
+  \foreach \yy/\file/\clr in {18.05/hyperblock.json/Teal,21.3/device.json/Amber,24.55/cdfg.json/Navy}
+    \node[font=\ttfamily\bfseries\sizept{5.4},text=\clr] at (15.9,\yy) {\file};
+  \node[stage=Navy,font=\sizept{6.05}\bfseries] at (44.9,18.05) {Shared SDCSATSolver Tool};
+  \node[detail=Ink] at (44.9,21.6) {Bellman-Ford + Z3 QF\_IDL};
+  \node[detail=Navy] at (44.9,24.7) {Model or \texttt{unsat\_core}};
+  \node[stage=Amber] at (81,18.05) {Stage II Policy / Baseline};
+  \node[font=\sizept{4.65}] at (81,21.6) {FPGA '18 SDC+SAT + LegUp WBM};
+  \node[detail=Amber] at (81,24.7) {or AI \texttt{build\_schedule}};
+  \node[stage=Teal] at (113,18.05) {Gate II Verifier};
+  \node[detail=Ink] at (113,21.6) {6 independent checks};
+  \node[detail=Teal] at (113,24.7) {Recompute metrics};
+  \node[stage=Teal,font=\ttfamily\bfseries\sizept{6.7}] at (141,18.05) {schedule.json};
+  \node[detail=Ink] at (141,21.6) {\texttt{expected\_total\_cycles}};
+  \node[detail=Teal] at (141,24.7) {II + LUT / FF / DSP};
+
+  \node[anchor=west,font=\sizept{5.85}] at (5.8,30.57)
+    {\field{Navy}{Shared solver} Baseline calls it directly. Sandboxed AI sends JSON requests to the host.
+    \quad \field{Brick}{Limits} Wall time + solver calls};
+  \node[anchor=west,font=\sizept{5.55}] at (5.8,34.02)
+    {\field{Muted}{Development} Refine latency and II using conflict clauses and solver feedback.
+    \quad \field{Teal}{Transfer} Freeze the best policy before opening held-out inputs.};
+
+  \begin{scope}[shift={(5.8,36.95)}]
+    \ircard{Navy}{SDCSATSolver}{Shared Tool API + Sandbox RPC}
+    \lineitem{10.1}{\field{Navy}{\texttt{solver.solve(formulation)}} Nonnegative integer start cycles}
+    \lineitem{13.42}{\field{Navy}{Hard constraints} $s(u) - s(v) \leq \mathrm{rhs}$ \quad \texttt{\_\_zero\_\_} $=0$}
+    \lineitem{16.74}{\field{Navy}{\texttt{sat\_clauses}} Each OR clause must satisfy at least one inequality.}
+    \lineitem{20.06}{\field{Navy}{\texttt{objective}} Minimize weighted starts. Use \texttt{unsat\_core} to revise bounds.}
+  \end{scope}
+  \begin{scope}[shift={(81.2,36.95)}]
+    \ircard{Teal}{schedule.json}{Shared Stage II Contract}
+    \lineitem{10.1}{\field{Teal}{\texttt{hb\_schedules}} Start cycle per operation and latency per hyperblock}
+    \lineitem{13.42}{\field{Teal}{Evidence} \texttt{sdc\_constraints} + \texttt{sat\_clauses} + \texttt{objective}}
+    \lineitem{16.74}{\field{Teal}{Mapping} \texttt{loop\_ii} and optional \texttt{resource\_binding} per operation}
+    \lineitem{20.06}{\field{Teal}{Replay} Three input hashes, \texttt{summary\_metrics} and \texttt{gate2\_report}}
+  \end{scope}
+  \begin{scope}[shift={(5.8,60.65)}]
+    \ircard{Teal}{Gate II}{6 Independent Checks}
+    \lineitem{10.45}{\field{Teal}{1} Identity \& coverage}
+    \lineitem{14.83}{\field{Teal}{2} Dependencies \& modulo II}
+    \lineitem{19.21}{\field{Teal}{3} Chaining + MUX timing}
+    \begin{scope}[shift={(31.4,0)}]
+      \lineitem{10.45}{\field{Teal}{4} Resource / port capacity ($p_i \perp p_j$)}
+      \lineitem{14.83}{\field{Teal}{5} Binding consistency}
+      \lineitem{19.21}{\field{Teal}{6} Formulation soundness}
+    \end{scope}
+  \end{scope}
+  \begin{scope}[shift={(81.2,60.65)}]
+    \ircard{Amber}{Modular Tracks}{Stage I + II Closure}
+    \lineitem{10.45}{\field{Amber}{Track 1} Stage I AI + fixed SDC+SAT replaces the DAG proxy with cycles.}
+    \lineitem{14.83}{\field{Amber}{Track 2} Fixed Vericert hyperblocks + Stage II AI scheduling}
+    \lineitem{19.21}{\field{Amber}{Track 3} Joint Stage I + II policies frozen for transfer}
+  \end{scope}
+  \node[anchor=west,text=Muted,font=\sizept{5.85}] at (5.8,86.15)
+    {SchedulingGYM Phase 2 \textperiodcentered{} Rank by Gate II passes, then mean cycle ratio, then mean LUT + $10\times$ DSP cost.};
+\end{reviewcanvas}
+\end{frame}

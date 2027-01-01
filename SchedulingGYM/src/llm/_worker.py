@@ -49,7 +49,7 @@ DENIED = {
 }
 
 
-def check(tree: ast.Module) -> None:
+def check(tree: ast.Module, entry: str = "build_hyperblock") -> None:
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
@@ -64,8 +64,9 @@ def check(tree: ast.Module) -> None:
             key = node.id if isinstance(node, ast.Name) else node.attr
             if key.startswith("__") or key in DENIED:
                 raise PermissionError(f"forbidden name: {key}")
-    if not any(isinstance(n, ast.FunctionDef) and n.name == "build_hyperblock" for n in tree.body):
-        raise ValueError("define build_hyperblock(cdfg)")
+    if not any(isinstance(n, ast.FunctionDef) and n.name == entry for n in tree.body):
+        args = "cdfg" if entry == "build_hyperblock" else "hyperblock, device, cdfg, solver"
+        raise ValueError(f"define {entry}({args})")
 
 
 def restricted_builtins() -> dict:
@@ -90,22 +91,44 @@ def restricted_builtins() -> dict:
     return safe
 
 
+class SolverProxy:
+    """Only the host interprets a formulation or runs a solver."""
+
+    __slots__ = ()
+
+    def solve(self, formulation: dict, timeout_s: float | None = None) -> dict:
+        message = dict(rpc="solve", formulation=formulation, timeout_s=timeout_s)
+        print(json.dumps(message, allow_nan=False, separators=(",", ":")), flush=True)
+        reply = json.loads(sys.stdin.readline())
+        if "error" in reply:
+            raise RuntimeError(reply["error"])
+        return reply["result"]
+
+
 def main() -> None:
     resource.setrlimit(resource.RLIMIT_AS, (512 << 20, 512 << 20))
     resource.setrlimit(resource.RLIMIT_FSIZE, (16 << 20, 16 << 20))
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     resource.setrlimit(resource.RLIMIT_NPROC, (0, 0))
-    request = json.load(sys.stdin)
+    request = json.loads(sys.stdin.readline())
+    mode = request.get("mode", "stage1")
+    entry = "build_schedule" if mode == "stage2" else "build_hyperblock"
     stage = "ast"
     try:
         tree = ast.parse(request["policy"], filename="<policy>")
-        check(tree)
+        check(tree, entry)
         stage = "runtime"
         namespace = {"__builtins__": restricted_builtins(), "__name__": "__main__"}
         exec(compile(tree, "<policy>", "exec"), namespace)
-        result = namespace["build_hyperblock"](request["cdfg"])
+        if mode == "stage2":
+            result = namespace[entry](
+                request["hyperblock"], request["device"], request["cdfg"], SolverProxy()
+            )
+            result = {"done": result}
+        else:
+            result = namespace[entry](request["cdfg"])
         stage = "serialization"
-        print(json.dumps(result, allow_nan=False, separators=(",", ":")))
+        print(json.dumps(result, allow_nan=False, separators=(",", ":")), flush=True)
     except BaseException as exc:
         line = ""
         tb = exc.__traceback__

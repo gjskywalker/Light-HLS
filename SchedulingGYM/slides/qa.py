@@ -55,11 +55,8 @@ def compile_slide() -> None:
     work = OUT / "tex"
     work.mkdir(parents=True, exist_ok=True)
     env = dict(os.environ, TEXINPUTS=f"{HERE}//:")
-    # Initialize Beamer's auxiliary navigation files before measuring the two passes.
-    passes = (
-        ("warmup", "pass1", "pass2") if not (work / "slides.aux").exists() else ("pass1", "pass2")
-    )
-    for name in passes:
+    # Refresh Beamer's navigation files even if a previous deck had a different page count.
+    for name in ("warmup", "pass1", "pass2"):
         with (work / f"{name}.txt").open("w") as log:
             subprocess.run(
                 ["pdflatex", "-interaction=nonstopmode", "-halt-on-error", "slides.tex"],
@@ -72,14 +69,8 @@ def compile_slide() -> None:
     shutil.copyfile(work / "slides.pdf", HERE / "slides.pdf")
 
 
-def main() -> None:
-    compile_slide()
-    doc = fitz.open(HERE / "slides.pdf")
-    assert len(doc) == 1
-    page = doc[0]
-    preview = OUT / "previews_01"
-    preview.mkdir(parents=True, exist_ok=True)
-    page.get_pixmap(dpi=150).save(preview / "slide-1.png")
+def measure(page: fitz.Page, preview: Path) -> dict:
+    page.get_pixmap(dpi=150).save(preview / f"slide-{page.number + 1}.png")
     frame = box(*page.rect)
     words = [(word[4], box(*word[:4])) for word in page.get_text("words")]
     drawings = [
@@ -93,33 +84,52 @@ def main() -> None:
     images = len(page.get_image_info())
     banned = len(re.findall("Light-?HLS", page.get_text(), re.I))
     touches = sum(d == 0 for d, _, _ in gaps)
+    if collisions or gaps[0][0] < 0.50:
+        print(f"Page {page.number + 1}", collisions[:10], gaps[:12])
+    return dict(
+        images=images,
+        outside=outside,
+        text_text=len(collisions),
+        text_vector=touches,
+        forbidden_names=banned,
+        words=len(words),
+        vectors=len(drawings),
+        minimum_word_to_vector_mm=gaps[0][0],
+    )
+
+
+def main() -> None:
+    compile_slide()
+    preview = OUT / "previews"
+    preview.mkdir(parents=True, exist_ok=True)
+    with fitz.open(HERE / "slides.pdf") as doc:
+        pages = [measure(page, preview) for page in doc]
     logs = [(OUT / "tex" / f"pass{i}.txt").read_text() for i in (1, 2)]
     counts = {
         key: sum(len(re.findall(key, log, re.I)) for log in logs)
         for key in ("error", "warning", "overfull", "underfull")
     }
-    passed = not (
-        any(counts.values()) or outside or images or collisions or banned or gaps[0][0] < 0.50
-    )
+    issues = ("images", "outside", "text_text", "text_vector", "forbidden_names")
+    totals = {k: sum(page[k] for page in pages) for k in (*issues, "words", "vectors")}
+    gap = "minimum_word_to_vector_mm"
+    minimum = min(page[gap] for page in pages)
+    passed = len(pages) == 2 and minimum >= 0.50 and not any(counts.values())
+    passed &= not any(totals[k] for k in issues)
     report = [
         "PASS" if passed else "FAIL",
-        "pages=1",
-        f"images={images}",
-        f"outside={outside}",
-        f"text_text={len(collisions)}",
-        f"text_vector={touches}",
-        f"minimum_word_to_vector_mm={gaps[0][0]:.5f}",
-        f"forbidden_names={banned}",
-        f"words={len(words)}",
-        f"vectors={len(drawings)}",
+        f"pages={len(pages)}",
+        *(f"{k}={v}" for k, v in totals.items()),
+        f"{gap}={minimum:.5f}",
         "pdflatex_passes=2",
         *(f"{k}={v}" for k, v in counts.items()),
     ]
+    for i, page in enumerate(pages, 1):
+        status = "PASS" if page[gap] >= 0.50 and not any(page[k] for k in issues) else "FAIL"
+        report.append(f"page={i} {status} {gap}={page[gap]:.5f}")
     text = "\n".join(report) + "\n"
     print(text)
-    (OUT / "qa_slide_01.txt").write_text(text)
+    (OUT / "qa_slides.txt").write_text(text)
     if not passed:
-        print(collisions[:10], gaps[:12])
         raise SystemExit(1)
 
 

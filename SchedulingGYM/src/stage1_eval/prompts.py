@@ -95,6 +95,10 @@ def _field(spec: dict) -> str:
     if "patternProperties" in spec:
         key, value = next(iter(spec["patternProperties"].items()))
         return "{" + key + ":" + _field(value) + "}"
+    if isinstance(spec.get("additionalProperties"), dict):
+        return "{string:" + _field(spec["additionalProperties"]) + "}"
+    if "exclusiveMinimum" in spec:
+        return f"{spec['type']}>{spec['exclusiveMinimum']}"
     if spec["type"] == "array":
         if "prefixItems" in spec:
             return "[" + ",".join(map(_field, spec["prefixItems"])) + "]"
@@ -103,10 +107,10 @@ def _field(spec: dict) -> str:
 
 
 @lru_cache
-def schema_summary() -> str:
-    doc = schema(Hyperblocks)
+def schema_summary(contract: type = Hyperblocks) -> str:
+    doc = schema(contract)
     lines = ["Strict JSON objects. No extra fields. ? means optional. ^...$ is a string regex."]
-    for name, obj in {"Hyperblocks": doc, **doc["$defs"]}.items():
+    for name, obj in {contract.__name__: doc, **doc["$defs"]}.items():
         fields = [
             key + ("" if key in obj.get("required", []) else "?") + ":" + _field(spec)
             for key, spec in obj["properties"].items()

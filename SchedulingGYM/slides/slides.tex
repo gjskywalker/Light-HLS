@@ -28,7 +28,7 @@
 \colorlet{Hairline}{Muted!38}
 \setbeamercolor{normal text}{fg=Ink,bg=white}
 \setbeamercolor{structure}{fg=Navy}
-\hypersetup{hidelinks,pdftitle={SchedulingGYM - Phase 1: Front-End IR and Hyperblock Pipeline}}
+\hypersetup{hidelinks,pdftitle={SchedulingGYM - Front-End IR, Hyperblocks and SDC+SAT Scheduling}}
 \newcommand{\sizept}[1]{\fontsize{#1}{\dimexpr#1pt+1.5pt\relax}\selectfont}
 \newenvironment{reviewcanvas}[1]{%
   \begin{tikzpicture}[remember picture,overlay,x=1mm,y=-1mm,
@@ -36,7 +36,8 @@
     every node/.style={inner sep=0pt,outer sep=0pt,text=Ink,font=\sffamily}]
   \node[anchor=west,font=\sizept{13.55}\bfseries] at (5.8,7.15) {#1};
   \draw[Muted!65,line width=.4pt] (5.88,13.05) -- (154.12,13.05);
-  \node[anchor=east,text=Muted,font=\sizept{6.5}] at (154.2,86.15) {1 / 1};
+  \node[anchor=east,text=Muted,font=\sizept{6.5}] at (154.2,86.15)
+    {\insertframenumber{} / \inserttotalframenumber};
 }{\end{tikzpicture}}
 \tikzset{
   panel/.style={draw=#1!65,line width=.5pt,rounded corners=1.15mm},
@@ -49,4 +50,5 @@
 }
 \begin{document}
 \input{sections/01_phase1_ir_and_hyperblock}
+\input{sections/02_phase2_sdc_sat_and_gate2}
 \end{document}

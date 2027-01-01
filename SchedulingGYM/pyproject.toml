@@ -18,7 +18,7 @@ scheduling-gym = "cli:main"
 [tool.setuptools]
 package-dir = {"" = "src"}
 py-modules = ["cli"]
-packages = ["ir", "frontend", "hyperblock_opt", "llm", "stage1_eval"]
+packages = ["ir", "frontend", "hyperblock_opt", "llm", "stage1_eval", "sdc_sched", "stage2_eval"]
 
 [tool.setuptools.package-data]
 "frontend" = ["*.cpp"]

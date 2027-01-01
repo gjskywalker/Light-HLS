@@ -27,7 +27,7 @@
       "title": "Binding",
       "type": "object"
     },
-    "Constraint": {
+    "DiffAtom": {
       "additionalProperties": false,
       "properties": {
         "u": {
@@ -41,19 +41,53 @@
         "rhs": {
           "title": "Rhs",
           "type": "integer"
-        },
-        "kind": {
-          "title": "Kind",
-          "type": "string"
         }
       },
       "required": [
         "u",
         "v",
-        "rhs",
-        "kind"
+        "rhs"
       ],
-      "title": "Constraint",
+      "title": "DiffAtom",
+      "type": "object"
+    },
+    "Gate2Checks": {
+      "additionalProperties": false,
+      "properties": {
+        "identity_and_coverage": {
+          "title": "Identity And Coverage",
+          "type": "boolean"
+        },
+        "dependency_legality": {
+          "title": "Dependency Legality",
+          "type": "boolean"
+        },
+        "timing_chaining": {
+          "title": "Timing Chaining",
+          "type": "boolean"
+        },
+        "resource_and_port_capacity": {
+          "title": "Resource And Port Capacity",
+          "type": "boolean"
+        },
+        "binding_consistency": {
+          "title": "Binding Consistency",
+          "type": "boolean"
+        },
+        "formulation_soundness": {
+          "title": "Formulation Soundness",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "identity_and_coverage",
+        "dependency_legality",
+        "timing_chaining",
+        "resource_and_port_capacity",
+        "binding_consistency",
+        "formulation_soundness"
+      ],
+      "title": "Gate2Checks",
       "type": "object"
     },
     "Gate2Report": {
@@ -64,11 +98,7 @@
           "type": "boolean"
         },
         "checks": {
-          "additionalProperties": {
-            "type": "boolean"
-          },
-          "title": "Checks",
-          "type": "object"
+          "$ref": "#/$defs/Gate2Checks"
         },
         "errors": {
           "items": {
@@ -85,6 +115,194 @@
       ],
       "title": "Gate2Report",
       "type": "object"
+    },
+    "HBSchedule": {
+      "additionalProperties": false,
+      "properties": {
+        "hb_id": {
+          "pattern": "^hb_[0-9]+$",
+          "title": "Hb Id",
+          "type": "string"
+        },
+        "latency_cycles": {
+          "minimum": 0,
+          "title": "Latency Cycles",
+          "type": "integer"
+        },
+        "op_cycles": {
+          "patternProperties": {
+            "^op_[0-9]+$": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "title": "Op Cycles",
+          "type": "object",
+          "additionalProperties": false
+        },
+        "sdc_constraints": {
+          "items": {
+            "$ref": "#/$defs/SDCConstraint"
+          },
+          "title": "Sdc Constraints",
+          "type": "array"
+        },
+        "sat_clauses": {
+          "items": {
+            "$ref": "#/$defs/SATClause"
+          },
+          "title": "Sat Clauses",
+          "type": "array"
+        },
+        "objective": {
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "title": "Objective",
+          "type": "object"
+        },
+        "resource_binding": {
+          "anyOf": [
+            {
+              "patternProperties": {
+                "^op_[0-9]+$": {
+                  "$ref": "#/$defs/Binding"
+                }
+              },
+              "type": "object",
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Resource Binding"
+        }
+      },
+      "required": [
+        "hb_id",
+        "latency_cycles",
+        "op_cycles",
+        "sdc_constraints",
+        "sat_clauses",
+        "objective"
+      ],
+      "title": "HBSchedule",
+      "type": "object"
+    },
+    "SATClause": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "resource",
+            "port",
+            "modulo",
+            "binding",
+            "aux"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "atoms": {
+          "items": {
+            "$ref": "#/$defs/DiffAtom"
+          },
+          "minItems": 1,
+          "title": "Atoms",
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "kind",
+        "atoms"
+      ],
+      "title": "SATClause",
+      "type": "object"
+    },
+    "SDCConstraint": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "u": {
+          "title": "U",
+          "type": "string"
+        },
+        "v": {
+          "title": "V",
+          "type": "string"
+        },
+        "rhs": {
+          "title": "Rhs",
+          "type": "integer"
+        },
+        "kind": {
+          "enum": [
+            "data",
+            "ctrl",
+            "chaining",
+            "resource",
+            "port",
+            "modulo",
+            "latency",
+            "binding",
+            "aux"
+          ],
+          "title": "Kind",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "u",
+        "v",
+        "rhs",
+        "kind"
+      ],
+      "title": "SDCConstraint",
+      "type": "object"
+    },
+    "ScheduleMetrics": {
+      "additionalProperties": false,
+      "properties": {
+        "expected_total_cycles": {
+          "minimum": 0,
+          "title": "Expected Total Cycles",
+          "type": "number"
+        },
+        "estimated_lut": {
+          "minimum": 0,
+          "title": "Estimated Lut",
+          "type": "integer"
+        },
+        "estimated_ff": {
+          "minimum": 0,
+          "title": "Estimated Ff",
+          "type": "integer"
+        },
+        "estimated_dsp": {
+          "minimum": 0,
+          "title": "Estimated Dsp",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "expected_total_cycles",
+        "estimated_lut",
+        "estimated_ff",
+        "estimated_dsp"
+      ],
+      "title": "ScheduleMetrics",
+      "type": "object"
     }
   },
   "additionalProperties": false,
@@ -98,16 +316,27 @@
       "title": "Design Id",
       "type": "string"
     },
-    "op_schedule": {
-      "patternProperties": {
-        "^op_[0-9]+$": {
-          "minimum": 0,
-          "type": "integer"
-        }
+    "cdfg_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Cdfg Sha256",
+      "type": "string"
+    },
+    "hyperblock_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Hyperblock Sha256",
+      "type": "string"
+    },
+    "device_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Device Sha256",
+      "type": "string"
+    },
+    "hb_schedules": {
+      "items": {
+        "$ref": "#/$defs/HBSchedule"
       },
-      "title": "Op Schedule",
-      "type": "object",
-      "additionalProperties": false
+      "title": "Hb Schedules",
+      "type": "array"
     },
     "loop_ii": {
       "patternProperties": {
@@ -120,48 +349,22 @@
       "type": "object",
       "additionalProperties": false
     },
+    "summary_metrics": {
+      "$ref": "#/$defs/ScheduleMetrics"
+    },
     "gate2_report": {
       "$ref": "#/$defs/Gate2Report"
-    },
-    "sdc_constraints": {
-      "anyOf": [
-        {
-          "items": {
-            "$ref": "#/$defs/Constraint"
-          },
-          "type": "array"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "default": null,
-      "title": "Sdc Constraints"
-    },
-    "resource_binding": {
-      "anyOf": [
-        {
-          "patternProperties": {
-            "^op_[0-9]+$": {
-              "$ref": "#/$defs/Binding"
-            }
-          },
-          "type": "object",
-          "additionalProperties": false
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "default": null,
-      "title": "Resource Binding"
     }
   },
   "required": [
     "schema_version",
     "design_id",
-    "op_schedule",
+    "cdfg_sha256",
+    "hyperblock_sha256",
+    "device_sha256",
+    "hb_schedules",
     "loop_ii",
+    "summary_metrics",
     "gate2_report"
   ],
   "title": "Schedule",
